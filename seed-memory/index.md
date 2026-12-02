@@ -13,8 +13,9 @@ file pointers. Everything below is reachable from here.
 
 The scheduled Memory consolidator records what is **useful for the future and
 specific to this user/instance** — durable facts about the partner
-(preferences, interests, personality), and hard-won bugs hit *here* — not
-everything, and not generic app/platform how-to. The main chat agent is a
+(preferences, decisions and their reasons, working style, where things live)
+and the partner-facing impact of past problems — not a bug's mechanism or fix,
+not everything, and not generic app/platform how-to. The main chat agent is a
 read-only consumer of this graph; it does not maintain these files during a
 turn. See [[how-the-memory-graph-works]] for the boundary.
 

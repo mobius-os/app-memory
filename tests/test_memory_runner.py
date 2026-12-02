@@ -465,6 +465,47 @@ class MemoryRunnerTests(unittest.TestCase):
       events = [json.loads(line) for line in run_log.splitlines()]
       self.assertEqual([event["status"] for event in events], ["running", "degraded"])
 
+  def test_degraded_run_reports_spend_of_calls_no_proposal_survived(self):
+    with tempfile.TemporaryDirectory() as raw:
+      store, runner = _load(Path(raw))
+      seed = Path(raw) / "seed"
+      _seed(seed)
+      _, first = store.start_staging(seed)
+      runner.build_graph(first, usage={})
+      store.publish(first)
+      runner.SEED_DIR = seed
+      runner._app_id = lambda: 7
+      runner._app_active = lambda _app_id: True
+      runner._collect_capture_intake = lambda: runner.CaptureIntake([])
+
+      def proposal(_app_id, _staging, _chats, _audits, providers, *_a, **_k):
+        pick = {
+          "call": "possible_updates", "provider": "codex", "outcome": "picked",
+          "usage_receipt": {"cost_usd": 0.12},
+        }
+        analyst = {
+          "provider": "codex", "supported": True,
+          "failure_code": "work_window_elapsed",
+        }
+        providers.record_call(pick)
+        providers.record_call(analyst)
+        return runner.ProposalOutcome(
+          status="degraded", proposal=None, provider=None, model=None,
+          attempted_agents=[analyst],
+        )
+
+      runner._proposal = proposal
+
+      self.assertEqual(asyncio.run(runner.run()), 2)
+      status = json.loads((store.STATE / "run-status.json").read_text())
+      self.assertEqual(status["reason"], "work_window_elapsed")
+      work = status["model_work"]
+      self.assertEqual(work["attempt_count"], 2)
+      self.assertEqual(work["reported_cost_usd"], 0.12)
+      self.assertEqual(
+        [a["item_outcome"] for a in work["attempts"]], ["deferred", "deferred"],
+      )
+
   def test_topology_regression_fails_before_unfiled_can_hide_it(self):
     with tempfile.TemporaryDirectory() as raw:
       store, runner = _load(Path(raw))

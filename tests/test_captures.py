@@ -75,9 +75,10 @@ def test_only_chats_with_saved_facts_are_read_and_never_their_transcript(
   redacted = memory_runner._redacted_chat(intake.chats[0])
   assert "messages" not in redacted
   assert redacted["summary"] == "Planning a trip to Kyoto."
-  assert redacted["captured_by_agent"] == [
+  assert [fact["text"] for fact in redacted["captured_by_agent"]] == [
     "Prefers Thai food.", "Lives in Lisbon.",
   ]
+  assert all(fact["saved_at"] for fact in redacted["captured_by_agent"])
   assert intake.capture_count == 3
 
 

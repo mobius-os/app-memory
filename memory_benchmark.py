@@ -9,7 +9,7 @@ noise, tokens, and time beside the previous run. Use it before and after any
 change to search, organisation, admission, or consolidation.
 
   python3 memory_benchmark.py freeze [size]
-  python3 memory_benchmark.py run [parallel] [walk|deep]
+  python3 memory_benchmark.py run [parallel] [live|deep]
 """
 
 from __future__ import annotations
@@ -54,7 +54,7 @@ def retrieve_deep(question: str) -> RecallResult:
 
 
 READERS = {
-  "walk": retrieve,
+  "live": retrieve,
   "deep": retrieve_deep,
 }
 
@@ -147,7 +147,7 @@ def _usage(result) -> tuple[int, int, list[str]]:
 
 def _replay(case: dict, existing: set[str], reader=None) -> dict:
   started = time.monotonic()
-  result = (reader or READERS["walk"])(case["question"])
+  result = (reader or READERS["live"])(case["question"])
   seconds = round(time.monotonic() - started, 1)
   # Notes merged away since freezing cannot be found by any reader.
   expected = set(case["expected"]) & existing
@@ -195,7 +195,7 @@ def _summary(results: list[dict]) -> dict:
   }
 
 
-def run(parallel: int = DEFAULT_PARALLEL, reader: str = "walk") -> dict:
+def run(parallel: int = DEFAULT_PARALLEL, reader: str = "live") -> dict:
   try:
     replay = json.loads(REPLAY_SET.read_text(encoding="utf-8"))
   except FileNotFoundError:
@@ -236,7 +236,7 @@ def main(argv: list[str]) -> int:
   if command == "run":
     record = run(
       int(argv[2]) if len(argv) > 2 else DEFAULT_PARALLEL,
-      argv[3] if len(argv) > 3 else "walk",
+      argv[3] if len(argv) > 3 else "live",
     )
     print(json.dumps({
       key: record[key]

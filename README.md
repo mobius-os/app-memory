@@ -38,7 +38,24 @@ On upgrade from the retired generation-directory format, Memory validates the co
 
 The repository is `shared/memory/repository`. Standard Git history is available for inspection. To roll the published graph back without rewriting history, run `python3 memory_store.py rollback <commit>` from the installed Memory source; this creates a new commit with the selected historical tree and atomically advances `.ready`. Consolidation also refuses to demote a surviving, specifically filed node into the generated Unfiled fallback.
 
-Installing Memory also contributes a small system-prompt fragment and graph skill. Möbius captures installed system-app fragments once when a chat starts; that immutable chat prompt activates an app-local, prompt-scoped reader. The chat agent states what prior context it needs, a read-only background agent traverses the graph, and the result comes back with verified markdown file pointers. The graph is never injected wholesale. Installing or uninstalling Memory changes future chats, while an already-started chat retains the prompt it began with. Uninstalling also removes Memory's schedule while preserving the owner's shared Git repository for recovery/reinstall. The deterministic graph indexer and Git publisher are app-owned.
+Installing Memory also contributes a small system-prompt fragment and graph skill. Möbius captures installed system-app fragments once when a chat starts; that immutable chat prompt activates an app-local, prompt-scoped reader. The chat agent states what prior context it needs; Memory ranks notes with a disposable, in-memory Unicode full-text index of the pinned commit, a read-only background agent picks the relevant ones from the top 200 by title and description, and the result comes back with verified markdown file pointers. The graph is never injected wholesale. Installing or uninstalling Memory changes future chats, while an already-started chat retains the prompt it began with. Uninstalling also removes Memory's schedule while preserving the owner's shared Git repository for recovery/reinstall. The deterministic graph indexer and Git publisher are app-owned.
+
+### Recall performance
+
+In a paired replay of the preceding keyword ranker on 40 audited lookups, a 200-note shortlist contained 89%
+of needed notes and the selector picked 78%, against 84% and 73% for a
+150-note shortlist. Precision against the replay's answer key was 56% for
+both. Median selector time went from about 8 to 10 seconds. Each variant
+ran once; the comparison does not separate sampling variance from shortlist
+effects. Historical walk results used a different graph and a key biased
+toward the walk, so they are not a controlled comparison.
+
+A separate replay of 289 audited lookups (predominantly English) compared
+shortlists only: the Unicode ranker found 87.3% of needed notes at 200, versus
+88.9% for the English-tuned version. Building and querying a disposable
+index of 530 notes took about 153 ms median on the test instance. Tests
+cover same-language matching in Bosnian, Spanish, Russian and Arabic.
+Cross-language matching is not provided by this lexical ranker.
 
 That split keeps the responsibility clear: Memory reads, writes, and consolidates its graph without depending on another app.
 

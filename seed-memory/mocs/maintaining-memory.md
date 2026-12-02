@@ -22,8 +22,9 @@ returned text and verified file pointers.
 ## The short version
 
 - **Promote sparingly.** The scheduled pass records durable, future-useful facts
-  *about the user and this instance* (preferences, interests, personality, or a
-  hard-won local bug + root cause), with chat provenance. It defaults to no
+  *about the user and this instance* (preferences, decisions and their reasons,
+  working style, where things live, and the partner-facing impact of past
+  problems, never a bug's mechanism or fix), with chat provenance. It defaults to no
   graph change.
 - **Keep continuity separate.** The base platform owns each chat's short
   Summary and cumulative Digest. They remain available when Memory is removed

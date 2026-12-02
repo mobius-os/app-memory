@@ -186,7 +186,7 @@ test('manifest activates Memory only through a system prompt contribution', () =
   assert.equal(manifest.schedule.initialize_on_install, true)
   assert.equal(manifest.embeds_agent, false)
   for (const file of [
-    'memory-core.md', 'memory.md', 'memory_search.py', 'memory_read.py', 'memory_runner.py',
+    'memory-core.md', 'memory.md', 'memory_search.py', 'memory_index.py', 'memory_read.py', 'memory_runner.py',
     'memory_store.py', 'memory_graph.py', 'memory_text_provider.py',
     'personalization_profile.py', 'remember.py', 'service.py',
   ]) {
@@ -212,10 +212,9 @@ test('reader returns a bounded catalogue then verified pinned body pages', () =>
   })
   assert.match(corePrompt, /Memory's `read`\s+tool \(`memory_read`/)
   assert.match(reader, /ready_pointer\(\)/)
-  assert.match(reader, /read_revision_file\(self\.commit, path\)/)
-  assert.match(reader, /graph\.open\("index", 0, None\)/)
-  assert.match(reader, /child_id in allowed\[parent_id\]/)
-  assert.match(reader, /Confined graph traversal/)
+  assert.match(reader, /candidates = shortlist\(commit, question\)/)
+  assert.match(reader, /node_id in allowed and node_id not in ids/)
+  assert.match(reader, /search shortlist, then one pick/)
   assert.match(reader, /MOBIUS_RUN_TOKEN/)
   assert.match(reader, /recall_execution\(request\.lookup_id\)/)
   assert.match(expander, /load_recall_manifest\(lookup_id\)/)

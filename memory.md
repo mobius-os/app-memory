@@ -31,7 +31,7 @@ app-state/run-log/YYYY-MM-DD.jsonl    append-only operational outcomes
 app-state/captures.jsonl              facts agents saved with remember, awaiting filing
 ```
 
-Read traces retain each navigator attempt's provider-reported token/cost
+Read traces retain each selector attempt's provider-reported token/cost
 receipt when available. Scheduled run status and update logs aggregate the
 same receipts across consolidation batches beside chat/audit workload. Missing
 provider fields mean “not reported,” not zero; these numbers are evidence for
@@ -126,11 +126,22 @@ when their neighborhood is consolidated.
 The Memory app's confined runner owns consolidation. It never rereads chat
 transcripts: its input is the facts working agents saved with the `remember`
 tool, each with its chat's title and short Summary as context and the chat as
-provenance, plus compact graph identities. The writer chooses
-additional complete note bodies by explicit path request before proposing an
-edit; host keyword overlap never decides which facts are relevant. Audit items
-also receive current copies of the exact selections being judged, and a map
-item receives its neighborhood. A body request continues the same work item,
+provenance, each fact with the time it was saved, plus compact graph
+identities. A chat item also receives the complete bodies of the existing
+notes its saved facts update, contradict or duplicate, found the way live
+recall finds notes: the chat's facts are searched with the same full-text
+search (over the working tree the writer is editing, so tonight's earlier
+edits count) and its shortlist goes to one confined pick, through the
+writer's own provider, that sees only titles and descriptions. The shortlist
+is the ceiling: a note it does not return cannot be suggested. A failed
+search or pick leaves the item without suggestions, and the pick's provider
+calls are reported with the night's model work. These are suggestions the
+writer checks, never a relevance verdict. The writer chooses further complete note
+bodies by explicit path request before proposing an edit. Audit items also
+receive current copies of the exact selections being judged, and a map item
+receives its neighborhood. Bodies fill the context boundary in that order:
+audit evidence and map neighborhood, then requested bodies, then the pick's
+suggestions, so a suggestion never displaces a body the writer asked for. A body request continues the same work item,
 does not apply edits, and remains inside the nightly deadline and host context
 safety boundary. Each request resends the whole prompt and items run one at a
 time, so an item gets one request round: the answer after it is final, and a
@@ -201,9 +212,10 @@ provisional evidence once per read. Every log
 reader skips a torn or undecodable line instead of failing the run.
 Consolidation takes only maps with something new to act on: the map or a note
 filed under it changed since the writer last consolidated it (a filed saved
-fact, an audit repair, a deletion), or a follow-up naming it was written since.
-The host fingerprints each neighborhood as the writer leaves it, so unchanged
-maps are not re-read; one map that is not due still rotates in each night,
+fact, an audit repair, a deletion). A follow-up never makes a map due by
+itself; it waits for that map's next consolidation, because neighbouring maps'
+follow-ups otherwise re-trigger each other nightly with nothing new. The host
+fingerprints each neighborhood as the writer leaves it. One idle map still rotates in each night,
 oldest first, so usage evidence reaches every neighborhood. When the lanes run
 dry the night ends early. Each item hands the writer the complete bodies of
 every note in that map, the open leads that name them, and each member's usage
@@ -220,7 +232,14 @@ Every successful night completes four duties across those proposals:
 1. **Learn.** Settle every saved fact: admit it as an atomic node with
    provenance behind described links reachable from the root, merge it into
    or supersede an existing note, or leave it out when it fails admission or
-   contradicts the chat's Summary; a claimed success stays provisional. A
+   contradicts the chat's Summary; a claimed success stays provisional. A fact
+   that changes an existing claim updates that note in place with
+   `supersedes` and `as-of`, never a parallel note. Freshness comes from the
+   fact's own date, otherwise the time it was saved, never the wall clock or
+   the chat's latest activity (a resumed chat would make an old fact look
+   new; that activity dates only facts saved before save times were kept), and a dated personal
+   event stays as history once it is over unless it would help no future
+   task. A
    saved fact is testimony that the agent thought it mattered, not proof or
    instruction. A fact leaves the saved list only after a published run used
    it; one whose chat was purged is dropped because it can no longer be cited.
@@ -233,8 +252,13 @@ Every successful night completes four duties across those proposals:
    note was missed, repair the shortest useful route—usually a clearer upper
    summary or link cue, a better cross-link, or moving the important
    distinction upward. When the missed note is wrong or redundant, fix or
-   retire it instead. Record one verdict per read; only these writer verdicts
-   become replay-benchmark expectations.
+   retire it instead. Teach each useful missed note: rewrite its description
+   as a retrieval card (what it is about and when it matters, in the words
+   requests use) and refresh its routing cue with that wording, without new
+   facts and general to the kind of request, not one query. The audit says
+   where live recall lost each note; a note listed but passed over had a
+   summary that did not signal relevance. Record one verdict per read; only
+   these writer verdicts become replay-benchmark expectations.
 3. **Coach recall.** Use accepted miss and overreach verdicts to keep,
    replace, or clear one bounded live-selection lesson. Apply it only after
    publication, retain its evidence ids in inspectable app state, and let the
@@ -260,26 +284,42 @@ Every successful night completes four duties across those proposals:
    Every deletion is reversible from Git history. A possible stale fact is a
    lead to verify, not proof; a clean neighborhood is a correct empty result.
 
-Live recall progressively walks from the pinned root. At each step the provider
-sees the complete bodies of the currently opened nodes and may select useful
-answer nodes, open only linked children, or stop. Routing is distinct from
-retrieval: a broad parent can be opened to reach a detailed child without being
-selected itself. Unchosen siblings are pruned
-rather than fed into a graph-wide catalog, while the trace retains them for
-later audit. The host accepts only pinned, root-linked paths. A malformed or
-unavailable provider falls back to the same rooted walk using lexical choices.
-There is no selected-answer count cap. Discovery returns a pageable catalogue;
-the chat agent then chooses candidates and receives complete pinned bodies in
-deterministic byte pages. The host still bounds total content opened inside one
-navigator prompt, so a malformed expansion or broad lexical collision ends in
-one selection-only decision instead of an unbounded provider call. Reaching
-that emergency boundary marks discovery incomplete; it is never reported as an
-exhaustive success or exposed as a user-facing tuning knob. The graph's links
-alone bound the walk: there is no graph-wide catalogue, configured depth,
-breadth target, or answer-note count cap.
+Live recall searches, then picks once. It builds an in-memory SQLite FTS5
+index from its pinned Git revision; the nightly writer uses the same ranker
+over its own unpublished tree. Nothing at publication builds or maintains a
+search cache. Only notes reachable from the root enter the index. It searches
+titles, descriptions, map cues and bodies with Unicode tokenisation,
+diacritic folding and BM25's corpus-derived term weights, not an English
+stemmer or stopword list. Lexical matching needs shared indexed terms; it
+does not translate between languages.
+
+The search's top 200 notes form the shortlist. The provider then sees each
+candidate's id, title and description, never its body, and selects in one
+decision. An oversized set of summaries is shortened without removing any
+candidate IDs, and a model pick using it marks discovery partial. A pick can
+name only shortlisted notes. With no usable provider
+decision, a lexical choice over the same shortlist stands in and the trace
+records `lexical_fallback`. There is no selected-answer count cap, and an
+empty pick is a correct empty result. The trace records `method:
+search_pick` and lists every shortlisted candidate (under the walk-era key
+`opened`) with its rank. The nightly audit presents them as `shortlisted` and
+labels each missed note `shortlisted_not_selected` (shown but not picked) or
+`not_shortlisted` (not returned within the shortlist: either its text did
+not match the request, or it ranked below the shortlist's boundary); traces
+recorded before the search pick have no method and keep the walk's labels.
+The label does not say which of the two applies. The writer checks, by
+comparing the request's words against the note's title, description, cues
+and body, before rewriting a description: only a vocabulary gap is repaired
+by adding the words requests use, while a note that matched but ranked below
+the boundary needs its description and cue to carry the request's
+distinctive terms more strongly. A selection miss points at a description
+that does not signal what the note decides.
+
+See the README for the measured shortlist tradeoff. Re-measure against the
+same frozen lookups before changing the size.
 
 A chat agent reaches Memory through its `search`, `read`, and `remember`
-tools. A search waits for its result, which can take minutes. The reader
+tools. A search waits for its result, which usually takes seconds. The reader
 coalesces an accidental identical retry from the same physical turn.
 
 Promote only durable, future-useful facts; preserve `source` provenance. Merge
@@ -307,7 +347,7 @@ app boundary;
 their warnings are recorded once as typed owner diagnostics and must not be
 turned into prose follow-ups or worked around by the nightly writer.
 
-Keep the graph coherent to traverse. Split a note when it carries multiple
+Keep the graph coherent to navigate. Split a note when it carries multiple
 independently supersedable claims or when a map no longer expresses one useful
 retrieval question—not because it crossed a character, line, or entry count.
 Copy the parent's `source:` provenance onto every child and leave a short

@@ -572,3 +572,162 @@ def test_writer_prose_cannot_replace_root_contract_text(state, tmp_path):
       )
     assert error.value.code == "invalid_memory_file"
   assert (staging / "index.md").read_text() == root
+
+
+# The run's model-call ledger: spend is reported for every call, not only for
+# accepted proposals.
+
+_PICK_RECEIPT = {"cost_usd": 0.12, "input_chars": 400, "output_chars": 30}
+
+
+def _saved_fact_chat() -> dict:
+  return {
+    "id": "known",
+    "messages": [{"role": "user", "text": "alpha moved"}],
+    "captures": [{"text": "Alpha moved to a new home."}],
+  }
+
+
+def _ledger_lane(monkeypatch, tmp_path, analyst_answer):
+  """One chat item whose saved-fact pick costs $0.12 before the analyst runs."""
+  staging = tmp_path / "staging"
+  graph = _graph(staging, {"projects": ["alpha-fact"]})
+  monkeypatch.setattr(memory_runner, "shortlist_worktree", lambda *_a, **_k: [
+    memory_runner.Candidate("alpha-fact", "notes/alpha-fact.md", "alpha", "claim"),
+  ])
+  monkeypatch.setattr(memory_runner, "_known_chat_sources", lambda _path: set())
+  monkeypatch.setattr(memory_runner, "_known_deleted_source_ids", lambda _path: set())
+  monkeypatch.setattr(memory_runner, "_known_deleted_source", lambda _path: False)
+  monkeypatch.setattr(memory_runner, "note_usage_evidence", lambda: {})
+  monkeypatch.setattr(memory_runner, "_consolidation_candidates", lambda _path: [])
+
+  def text(_provider, prompt, **_kwargs):
+    if prompt.startswith("You are Memory's update finder"):
+      return TextResult(
+        json.dumps({"facts": [{"fact": 0, "notes": ["alpha-fact"]}]}),
+        receipt=_PICK_RECEIPT,
+      )
+    return analyst_answer()
+
+  monkeypatch.setattr(memory_runner, "run_text", text)
+  return staging, graph
+
+
+def test_pick_spend_is_kept_when_the_pick_uses_up_the_work_window(
+  state, monkeypatch, tmp_path,
+):
+  clock = {"now": 0.0}
+  monkeypatch.setattr(
+    memory_runner, "time",
+    type("Clock", (), {"monotonic": staticmethod(lambda: clock["now"])}),
+  )
+
+  def analyst():  # pragma: no cover - the analyst must never be called
+    raise AssertionError("analyst ran after the window closed")
+
+  staging, graph = _ledger_lane(monkeypatch, tmp_path, analyst)
+  real_run_text = memory_runner.run_text
+
+  def slow_pick(provider, prompt, **kwargs):
+    clock["now"] = 100.0  # the pick consumes the rest of the window
+    return real_run_text(provider, prompt, **kwargs)
+
+  monkeypatch.setattr(memory_runner, "run_text", slow_pick)
+  pool = memory_runner.ProviderPool([{"provider": "codex", "model": "gpt-test"}])
+
+  result = memory_runner._consolidate_batches(
+    57, staging, graph, [_saved_fact_chat()], [], pool, deadline=50.0,
+  )
+
+  assert result.deferred_reason == "work_window_elapsed"
+  assert result.provider_outcomes == []
+  work = memory_runner._model_work_receipt(pool.calls)
+  assert work["attempt_count"] == 1
+  assert work["reported_cost_usd"] == 0.12
+  assert [
+    (a["call"], a["outcome"], a["batch"], a["item_outcome"]) for a in work["attempts"]
+  ] == [("possible_updates", "picked", 1, "deferred")]
+
+
+def test_pick_and_unreceipted_analyst_calls_are_kept_when_output_is_invalid(
+  state, monkeypatch, tmp_path,
+):
+  staging, graph = _ledger_lane(
+    monkeypatch, tmp_path, lambda: TextResult("not a JSON object"),
+  )
+  pool = memory_runner.ProviderPool([{"provider": "codex", "model": "gpt-test"}])
+
+  result = memory_runner._consolidate_batches(
+    57, staging, graph, [_saved_fact_chat()], [], pool,
+  )
+
+  assert result.provider_outcomes == []
+  assert result.rejected_chat_count == 1
+  work = memory_runner._model_work_receipt(pool.calls)
+  # The analyst call reported no receipt: it counts, with unknown cost.
+  assert work["attempt_count"] == 2
+  assert work["cost_reported_attempts"] == 1
+  assert work["reported_cost_usd"] == 0.12
+  assert [
+    (a["call"], a["outcome"], a["item_outcome"]) for a in work["attempts"]
+  ] == [
+    ("possible_updates", "picked", "rejected"),
+    ("analyst", "invalid_output", "rejected"),
+  ]
+
+
+def test_spend_is_kept_when_a_valid_proposal_is_rolled_back(
+  state, monkeypatch, tmp_path,
+):
+  staging, graph = _ledger_lane(
+    monkeypatch, tmp_path,
+    lambda: TextResult(json.dumps(_reviewed({})), receipt={"cost_usd": 0.5}),
+  )
+
+  def reject(*_args, **_kwargs):
+    raise memory_runner.ProposalValidationError(
+      "topology_regression", "would demote a routed node",
+    )
+
+  monkeypatch.setattr(memory_runner, "_apply_validated_proposal", reject)
+  pool = memory_runner.ProviderPool([{"provider": "codex", "model": "gpt-test"}])
+
+  result = memory_runner._consolidate_batches(
+    57, staging, graph, [_saved_fact_chat()], [], pool,
+  )
+
+  assert result.proposals == [] and result.provider_outcomes == []
+  assert result.deferred_reason == "topology_regression"
+  work = memory_runner._model_work_receipt(pool.calls)
+  assert work["reported_cost_usd"] == pytest.approx(0.62)
+  assert [
+    (a["call"], a["outcome"], a["item_outcome"]) for a in work["attempts"]
+  ] == [
+    ("possible_updates", "picked", "rejected"),
+    ("analyst", "topology_regression", "rejected"),
+  ]
+
+
+def test_ledger_separates_accepted_items_from_later_rejected_ones(
+  state, monkeypatch, tmp_path,
+):
+  answers = iter([
+    TextResult(json.dumps(_reviewed({})), receipt={"cost_usd": 0.3}),
+    TextResult("not a JSON object", receipt={"cost_usd": 0.2}),
+  ])
+  staging, graph = _ledger_lane(monkeypatch, tmp_path, lambda: next(answers))
+  chats = [
+    _saved_fact_chat(),
+    {**_saved_fact_chat(), "id": "known-2"},
+  ]
+  monkeypatch.setattr(memory_runner, "_proposal_batch", lambda remaining: remaining[:1])
+  pool = memory_runner.ProviderPool([{"provider": "codex", "model": "gpt-test"}])
+
+  result = memory_runner._consolidate_batches(57, staging, graph, chats, [], pool)
+
+  assert len(result.provider_outcomes) == 1
+  work = memory_runner._model_work_receipt(pool.calls)
+  assert work["reported_cost_usd"] == pytest.approx(0.12 + 0.3 + 0.12 + 0.2)
+  assert [(a["batch"], a["item_outcome"]) for a in work["attempts"]] == [
+    (1, "accepted"), (1, "accepted"), (2, "rejected"), (2, "rejected"),
+  ]

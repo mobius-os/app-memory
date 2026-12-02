@@ -16,6 +16,26 @@ _SOURCE_ID = re.compile(r"^[0-9a-f]{32}$")
 MAX_DESCRIPTION_CHARS = 2_000
 
 
+def reachable_from_root(edges: list[dict], ids: set[str]) -> set[str]:
+  """The root and every node linked from it, including via cyclic maps."""
+  adjacency: dict[str, list[str]] = {}
+  for edge in edges:
+    if (
+      isinstance(edge, dict) and edge.get("kind") == "link"
+      and isinstance(edge.get("source"), str) and edge["source"] in ids
+      and isinstance(edge.get("target"), str) and edge["target"] in ids
+    ):
+      adjacency.setdefault(edge["source"], []).append(edge["target"])
+  reached: set[str] = set()
+  pending = ["index"] if "index" in ids else []
+  while pending:
+    node_id = pending.pop()
+    if node_id not in reached:
+      reached.add(node_id)
+      pending.extend(adjacency.get(node_id, ()))
+  return reached
+
+
 def _frontmatter(text: str) -> dict:
   if not text.startswith("---\n"):
     return {}
@@ -209,17 +229,7 @@ def build(root: Path, *, usage: dict[str, int] | None = None) -> dict:
       if source != target and key not in seen:
         seen.add(key)
         edges.append({"source": source, "target": target, "kind": "link"})
-  adjacency: dict[str, list[str]] = {}
-  for edge in edges:
-    adjacency.setdefault(edge["source"], []).append(edge["target"])
-  reachable = set()
-  pending = ["index"] if "index" in ids else []
-  while pending:
-    node_id = pending.pop()
-    if node_id in reachable:
-      continue
-    reachable.add(node_id)
-    pending.extend(adjacency.get(node_id, ()))
+  reachable = reachable_from_root(edges, ids)
   for node in nodes:
     if node["id"] != "index" and node["id"] not in reachable:
       problems.append({"kind": "orphan", "severity": "error", "node": node["id"]})

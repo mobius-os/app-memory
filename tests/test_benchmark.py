@@ -64,7 +64,7 @@ def test_run_scores_recall_and_noise_against_expectations(monkeypatch, state):
       "notes/a.md", "notes/b.md", "notes/merged-since.md",
     ]}],
   }))
-  monkeypatch.setitem(memory_benchmark.READERS, "walk", lambda _q: RecallResult(
+  monkeypatch.setitem(memory_benchmark.READERS, "live", lambda _q: RecallResult(
     RESULT_HIT, "", files=("notes/a.md", "notes/noise.md"),
   ))
 

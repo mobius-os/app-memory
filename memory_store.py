@@ -728,6 +728,63 @@ def read_revision_file(
   return blob.stdout.decode("utf-8")
 
 
+def read_revision_files(commit: str, *prefixes: str) -> dict[str, str]:
+  """Read every regular graph blob under `prefixes` of one reachable commit.
+
+  One tree listing and one batched blob read replace three Git processes per
+  file, so indexing the whole graph stays cheap. Each blob obeys the same
+  path, type and size rules as `read_revision_file`; an entry that breaks
+  them is left out rather than read.
+  """
+  if not _reachable_commit(commit) or not all(
+    _SAFE_REL.fullmatch(prefix) or prefix in {"mocs", "notes"}
+    for prefix in prefixes
+  ):
+    raise ValueError("unsupported memory revision or path")
+  listing = _git("ls-tree", "-r", "-z", "-l", "--full-tree", commit, "--", *prefixes)
+  wanted: list[tuple[str, str, int]] = []
+  for entry in listing.stdout.split(b"\0"):
+    if not entry:
+      continue
+    try:
+      metadata, listed = entry.split(b"\t", 1)
+      mode, kind, object_sha, size = metadata.decode("ascii").split()
+      rel = listed.decode("utf-8")
+    except (ValueError, UnicodeError) as exc:
+      raise ValueError("invalid memory source") from exc
+    if (
+      _SAFE_REL.fullmatch(rel) and mode in ("100644", "100755")
+      and kind == "blob" and size.isdigit()
+      and int(size) <= (MAX_GRAPH_BYTES if rel == "graph.json" else MAX_NOTE_BYTES)
+    ):
+      wanted.append((rel, object_sha, int(size)))
+  if not wanted:
+    return {}
+  proc = subprocess.run(
+    ["git", "--no-pager", "-C", str(REPOSITORY), "cat-file", "--batch"],
+    env=_git_env(), capture_output=True, timeout=60,
+    input=b"".join(sha.encode("ascii") + b"\n" for _rel, sha, _size in wanted),
+  )
+  if proc.returncode != 0:
+    raise RuntimeError("git cat-file --batch failed")
+  result: dict[str, str] = {}
+  offset = 0
+  out = proc.stdout
+  for rel, object_sha, size in wanted:
+    header_end = out.find(b"\n", offset)
+    if header_end < 0 or out[offset:header_end] != (
+      f"{object_sha} blob {size}".encode("ascii")
+    ):
+      raise ValueError("short memory source read")
+    start = header_end + 1
+    try:
+      result[rel] = out[start:start + size].decode("utf-8")
+    except UnicodeError:
+      pass
+    offset = start + size + 1
+  return result
+
+
 def rollback(target: str) -> dict:
   """Publish a new commit whose tree matches an earlier reachable commit."""
   if ROOT.is_symlink():
@@ -848,7 +905,7 @@ AUDIT_ROW_FIELDS = frozenset({
   "last_attempt_at", "review_attempts", "review_failure",
   "overreach", "miss_class", "reason", "host_selection_override",
   "usefulness", "hindsight_reason", "verdict_source",
-  "live_selected", "missed_nodes", "overselected_nodes",
+  "live_method", "live_selected", "missed_nodes", "overselected_nodes",
   "deep_selected", "deep_reason", "deep_revision", "deep_recall", "deep_noise",
 })
 
