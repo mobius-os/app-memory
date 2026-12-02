@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import json
 
+from types import SimpleNamespace
+
 import pytest
 
 import memory_benchmark
-from memory_search import RecallResult, RESULT_HIT
+from memory_benchmark import ReplayRead
+from memory_search import RESULT_FAILED, RESULT_HIT
 
 
 @pytest.fixture
@@ -20,7 +23,7 @@ def state(monkeypatch, tmp_path):
   monkeypatch.setattr(memory_benchmark, "RUNS", tmp_path / "benchmark" / "runs")
   monkeypatch.setattr(
     memory_benchmark, "_current_note_paths",
-    lambda: {"notes/a.md", "notes/b.md", "notes/c.md", "notes/noise.md"},
+    lambda _commit: {"notes/a.md", "notes/b.md", "notes/c.md", "notes/noise.md"},
   )
   monkeypatch.setattr(
     memory_benchmark, "ready_pointer", lambda: {"commit": "c" * 40},
@@ -64,8 +67,8 @@ def test_run_scores_recall_and_noise_against_expectations(monkeypatch, state):
       "notes/a.md", "notes/b.md", "notes/merged-since.md",
     ]}],
   }))
-  monkeypatch.setitem(memory_benchmark.READERS, "live", lambda _q: RecallResult(
-    RESULT_HIT, "", files=("notes/a.md", "notes/noise.md"),
+  monkeypatch.setitem(memory_benchmark.READERS, "live", lambda _q, _c, _g: ReplayRead(
+    RESULT_HIT, ("notes/a.md", "notes/noise.md"),
   ))
 
   record = memory_benchmark.run(parallel=1)
@@ -107,3 +110,90 @@ def test_deep_batch_maps_numbered_answers_and_drops_invented_or_map_ids(
   assert results == [{"selected": ["notes/likes-ramen.md"], "reason": ""}, None]
   assert prompts[0].count("Partner loves ramen") == 1
   assert "[1] dinner?" in prompts[0] and "[2] q2" in prompts[0]
+
+
+def test_run_pins_one_graph_even_if_another_is_published(monkeypatch, state):
+  (state / "benchmark").mkdir()
+  memory_benchmark.REPLAY_SET.write_text(json.dumps({
+    "frozen_at": "t0", "cases": [
+      {"read_id": "r1", "question": "q1", "expected": ["notes/a.md"]},
+      {"read_id": "r2", "question": "q2", "expected": ["notes/a.md"]},
+    ],
+  }))
+  seen = []
+  def reader(question, commit, guidance):
+    seen.append(commit)
+    monkeypatch.setattr(memory_benchmark, "ready_pointer", lambda: {"commit": "d" * 40})
+    return ReplayRead(RESULT_HIT, ("notes/a.md",))
+  monkeypatch.setitem(memory_benchmark.READERS, "live", reader)
+  assert memory_benchmark.run(parallel=1)["graph_commit"] == "c" * 40
+  assert seen == ["c" * 40, "c" * 40]
+
+
+def test_deep_unavailable_is_failed_with_attempt_receipts(monkeypatch):
+  monkeypatch.setattr(memory_benchmark, "deep_replay_batch", lambda _q, _c: (
+    [None], [{"provider": "codex", "outcome": "usage_limit", "skipped": False}],
+  ))
+  result = memory_benchmark.retrieve_deep("q", "c" * 40, {})
+  assert result.status == RESULT_FAILED
+  assert memory_benchmark._usage(result) == (None, 1, [])
+  replay = memory_benchmark._replay({
+    "read_id": "r", "question": "q", "expected": ["notes/a.md"],
+  }, {"notes/a.md"}, lambda _q: result)
+  assert replay["recall"] is None
+  assert replay["tokens"] is None
+  assert memory_benchmark._summary([replay])["mean_recall"] is None
+
+
+def test_usage_counts_non_overlapping_provider_buckets_only():
+  attempts = [
+    {"provider": "codex", "outcome": "ok", "skipped": False,
+     "usage_receipt": {"usage": {"input_tokens": 120,
+                                   "cached_input_tokens": 40,
+                                   "output_tokens": 12,
+                                   "total_tokens": 132}}},
+    {"provider": "claude", "outcome": "ok", "skipped": False,
+     "usage_receipt": {"usage": {"input_tokens": 10,
+                                   "cache_creation_input_tokens": 3,
+                                   "cache_read_input_tokens": 5,
+                                   "output_tokens": 2}}},
+    {"provider": "claude", "skipped": True, "outcome": "usage_limit"},
+  ]
+  assert memory_benchmark._usage(ReplayRead(RESULT_HIT, (), tuple(attempts))) == (
+    152, 2, ["claude", "codex"],
+  )
+  assert memory_benchmark._usage(ReplayRead(RESULT_HIT, ())) == (0, 0, [])
+
+
+
+def test_previous_summary_requires_same_graph_reader_and_replay(monkeypatch, state):
+  (state / "benchmark").mkdir()
+  memory_benchmark.REPLAY_SET.write_text(json.dumps({
+    "frozen_at": "t0", "cases": [{"read_id": "r", "question": "q",
+                                   "expected": ["notes/a.md"]}],
+  }))
+  monkeypatch.setitem(memory_benchmark.READERS, "live", lambda _q, _c, _g: ReplayRead(
+    RESULT_HIT, ("notes/a.md",),
+  ))
+  memory_benchmark.RUNS.mkdir()
+  prior = memory_benchmark.RUNS / "prior.json"
+  for graph, reader, frozen, comparable in [
+    ("d" * 40, "live", "t0", False),
+    ("c" * 40, "deep", "t0", False),
+    ("c" * 40, "live", "t1", False),
+    ("c" * 40, "live", "t0", True),
+  ]:
+    prior.write_text(json.dumps({"schema": 2, "guidance": "", "graph_commit": graph, "reader": reader,
+                                 "replay_frozen_at": frozen,
+                                 "summary": {"marker": True}}))
+    record = memory_benchmark.run(parallel=1)
+    assert ("previous_summary" in record) is comparable
+
+def test_shortlist_mode_measures_candidates_without_calling_a_selector(monkeypatch):
+  monkeypatch.setattr(memory_benchmark, "shortlist", lambda q, c: [
+    SimpleNamespace(path="notes/route.md"),
+  ])
+  reader = memory_benchmark.READERS["shortlist"]
+  result = reader("route", "c" * 40, {})
+  assert result.files == ("notes/route.md",)
+  assert memory_benchmark._usage(result) == (0, 0, [])

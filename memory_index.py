@@ -37,15 +37,18 @@ _MAX_PICK_CONTEXT_CHARS = 160_000
 
 def format_candidates(candidates: list[Candidate]) -> tuple[str, bool]:
   """Return prompt rows and whether all candidate summaries fit intact."""
-  rows = "\n".join(f"{item.id} | {item.title} | {item.description}" for item in candidates)
-  if len(rows) <= _MAX_PICK_CONTEXT_CHARS:
-    return rows, True
-  # Preserve every candidate ID so a large description cannot hide a later hit.
-  width = _MAX_PICK_CONTEXT_CHARS // len(candidates) - 1
-  return "\n".join(
-    f"{item.id} | " + f"{item.title} | {item.description}"[:max(0, width - len(item.id) - 3)]
+  rows = [
+    f"{item.id} | {item.title}" + (
+      f" | {item.description}" if item.description and item.description != item.title else ""
+    )
     for item in candidates
-  ), False
+  ]
+  if sum(map(len, rows)) + len(rows) - 1 <= _MAX_PICK_CONTEXT_CHARS:
+    return "\n".join(rows), True
+  # The graph IDs are filename stems. Each still fits its row at the
+  # shortlist size, even if a single summary exhausts the context budget.
+  width = _MAX_PICK_CONTEXT_CHARS // len(rows) - 1
+  return "\n".join(row[:width] for row in rows), False
 
 
 @dataclass(frozen=True)

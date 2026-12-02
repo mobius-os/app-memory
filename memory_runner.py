@@ -803,7 +803,16 @@ def _audit_prompt_view(audit: dict) -> dict:
           })
       section["frontier_at_stop"] = compact
 
-  compact_frontier(value.get("live"))
+  live = value.get("live")
+  if isinstance(live, dict) and live.get("method") == "search_pick":
+    # The ordered paths preserve both note identity and rank. Keep the
+    # original trace intact for exposure classification and diagnostics.
+    live["shortlisted"] = [
+      item["path"] for item in live.get("shortlisted", [])
+      if isinstance(item, dict) and isinstance(item.get("path"), str)
+    ]
+  else:
+    compact_frontier(live)
   return value
 
 
@@ -1207,7 +1216,7 @@ Return ONLY one JSON object: {{"facts":[{{"fact":0,"notes":["note-id"]}}]}}
 FACTS (index | text):
 {numbered}
 
-CANDIDATES (id | title | description):
+CANDIDATES (id | title | description when distinct):
 {rows}
 """
 

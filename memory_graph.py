@@ -60,13 +60,6 @@ def _frontmatter(text: str) -> dict:
   return result
 
 
-def _slug_for(path: Path, root: Path) -> str:
-  rel = path.relative_to(root).as_posix()
-  if rel == "index.md":
-    return "index"
-  return path.stem
-
-
 def _source_catalog(root: Path) -> tuple[dict[str, dict], dict[str, dict]]:
   """Index compact supporting-chat metadata for note provenance."""
   by_id: dict[str, dict] = {}
@@ -160,8 +153,8 @@ def build(root: Path, *, usage: dict[str, int] | None = None) -> dict:
       continue
     text = path.read_text(encoding="utf-8")
     fm = _frontmatter(text)
-    node_id = _slug_for(path, root)
     rel = path.relative_to(root).as_posix()
+    node_id = path.stem
     previous_path = paths_by_id.get(node_id)
     if previous_path is not None:
       problems.append({

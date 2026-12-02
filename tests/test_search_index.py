@@ -153,3 +153,13 @@ def test_only_root_linked_notes_enter_the_published_shortlist(memory):
 
   result = search.lookup("whale", commit, text_call=must_not_call)
   assert result.status == search.RESULT_EMPTY
+
+def test_candidate_prompt_keeps_distinct_metadata_without_repeating_identical_text():
+  from memory_index import Candidate, format_candidates
+
+  rows, complete = format_candidates([
+    Candidate("a", "notes/a.md", "図書館", "図書館"),
+    Candidate("b", "notes/b.md", "Stanica", "Vozni red"),
+  ])
+  assert complete
+  assert rows.splitlines() == ["a | 図書館", "b | Stanica | Vozni red"]

@@ -302,7 +302,7 @@ decision, a lexical choice over the same shortlist stands in and the trace
 records `lexical_fallback`. There is no selected-answer count cap, and an
 empty pick is a correct empty result. The trace records `method:
 search_pick` and lists every shortlisted candidate (under the walk-era key
-`opened`) with its rank. The nightly audit presents them as `shortlisted` and
+`opened`) with its rank. The nightly audit sends the ordered paths once as `shortlisted` and
 labels each missed note `shortlisted_not_selected` (shown but not picked) or
 `not_shortlisted` (not returned within the shortlist: either its text did
 not match the request, or it ranked below the shortlist's boundary); traces

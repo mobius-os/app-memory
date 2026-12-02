@@ -528,7 +528,8 @@ def test_search_pick_trace_reaches_the_writer_as_shortlist_exposure_not_walk_lab
 
   live = data["read_audits"][0]["live"]
   assert live["method"] == "search_pick"
-  assert [item["path"] for item in live["shortlisted"]] == [garden.path, jun.path]
+  assert live["shortlisted"] == [garden.path, jun.path]
+  assert audits[0]["live"]["shortlisted"] == trace["traversal"]["opened"]
   assert "opened" not in live and "frontier_at_stop" not in live
   assert live["host_selection_override"] is False
   assert data["read_audits"][0]["deep"]["missed_exposure"] == {

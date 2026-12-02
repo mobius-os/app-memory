@@ -57,7 +57,24 @@ index of 530 notes took about 153 ms median on the test instance. Tests
 cover same-language matching in Bosnian, Spanish, Russian and Arabic.
 Cross-language matching is not provided by this lexical ranker.
 
-That split keeps the responsibility clear: Memory reads, writes, and consolidates its graph without depending on another app.
+Unicode word matching is not word segmentation for every writing system:
+a short term inside an uninterrupted Chinese or Japanese sentence can be
+missed. A trigram index would change short-term and accent matching, not
+just add segmentation. Keep language-specific and translated-query checks
+separate. An embedding service would have to respect the same revision,
+writer isolation, and access boundaries before it could supply candidates.
+
+**Reproducing the comparison.** `python3 memory_benchmark.py freeze` saves
+a private set of audited positive cases. `run 1 shortlist` (with the same
+script) measures candidate coverage without calling a model; `run 1 live`
+or `run 1 deep` also invokes the configured provider and can incur cost.
+Each run pins one published graph and keeps the case results local. Compare
+like readers, revisions, cases, guidance, and provider settings. A shortlist
+hit means the selector could have picked the note, not that it did. Failed
+calls and missing token receipts are not successful empty reads or measured
+zero tokens. Positive cases alone do not measure false positives on unrelated
+requests. The source tests use synthetic examples; do not commit a private
+replay set, note text, or run receipts.
 
 ## License
 

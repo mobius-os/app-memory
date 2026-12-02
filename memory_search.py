@@ -239,7 +239,7 @@ Return ONLY one JSON object: {{"selected":["note-id"],"reason":"short rationale"
 REQUEST:
 {question[:8000]}
 
-CANDIDATES (id | title | description):
+CANDIDATES (id | title | description when distinct):
 {rows}
 """
 
@@ -502,7 +502,12 @@ def _answer(found: LiveLookup) -> RecallResult:
 
 
 def _retrieve_prepared(request: RecallRequest) -> RecallResult:
-  if request.commit is None:
+  return retrieve_at(request.question, request.commit, request.guidance)
+
+
+def retrieve_at(question: str, commit: str | None, guidance: dict) -> RecallResult:
+  """Read only this snapshot, using the supplied selector guidance."""
+  if commit is None:
     return RecallResult(
       RESULT_FAILED,
       "Memory isn't ready yet: no memory graph has been published, so there "
@@ -511,10 +516,10 @@ def _retrieve_prepared(request: RecallRequest) -> RecallResult:
     )
   try:
     found = lookup(
-      request.question,
-      request.commit,
+      question,
+      commit,
       text_call=_live_text_call(),
-      guidance_record=request.guidance,
+      guidance_record=guidance,
     )
   except (OSError, UnicodeError, ValueError, RuntimeError, sqlite3.Error):
     # Includes a commit whose search index could not be built: there is no
@@ -522,7 +527,7 @@ def _retrieve_prepared(request: RecallRequest) -> RecallResult:
     return RecallResult(
       RESULT_FAILED,
       "Memory lookup failed.",
-      commit=request.commit,
+      commit=commit,
       reason=RESULT_REASON_READ_FAILED,
     )
   return _answer(found)
