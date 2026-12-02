@@ -41,12 +41,16 @@ def test_expected_notes_are_hindsight_needs_not_raw_selection(state):
     {"read_id": "r1", "question": "Where does the partner live?"},
     {"read_id": "r2", "question": "Nothing useful here"},
     {"read_id": "r3", "question": "Mostly merged away"},
+    {"read_id": "r4", "question": "A superseded assessment"},
   ])
   _write(state / "recall-audit" / "d.jsonl", [
     {"read_id": "r1", "at": "2026-09-01", "outcome": "miss",
      "live_selected": ["notes/a.md", "notes/noise.md"],
      "overselected_nodes": ["notes/noise.md"],
      "missed_nodes": ["notes/b.md"]},
+    {"read_id": "r4", "at": "2026-09-01", "outcome": "ok",
+     "live_selected": ["notes/b.md"]},
+    {"read_id": "r4", "at": "2026-09-01", "outcome": "no_memory"},
     {"read_id": "r2", "at": "2026-09-02", "outcome": "no_memory",
      "live_selected": [], "missed_nodes": []},
     {"read_id": "r3", "at": "2026-09-03", "outcome": "ok",

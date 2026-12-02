@@ -116,7 +116,7 @@ def _pick(choices: dict[int, list[str]], **receipt) -> TextResult:
 
 
 def _shortlisted(staging, question: str) -> list[str]:
-  return [item.path for item in memory_index.shortlist_worktree(staging, question)]
+  return [item.path for item in memory_index.shortlist_worktree(staging, [question])]
 
 
 def test_later_fact_updates_the_alderport_note_in_place_without_a_duplicate(

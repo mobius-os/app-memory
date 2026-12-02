@@ -8,6 +8,7 @@ import sqlite3
 import unicodedata
 from contextlib import closing
 from dataclasses import dataclass
+from itertools import zip_longest
 from pathlib import Path
 
 from memory_graph import reachable_from_root
@@ -71,11 +72,11 @@ def shortlist(
   commit: str, question: str, limit: int = SHORTLIST_SIZE,
 ) -> list[Candidate]:
   """Rank a pinned commit, without creating or changing files."""
-  return _rank(_documents(commit), question, limit)
+  return _rank(_documents(commit), [question], limit)
 
 
 def shortlist_worktree(
-  root: Path, question: str, limit: int = SHORTLIST_SIZE,
+  root: Path, facts: list[str], limit: int = SHORTLIST_SIZE,
 ) -> list[Candidate]:
   """Rank the writer's staging tree without leaking it to live readers."""
   graph = json.loads((root / "graph.json").read_text(encoding="utf-8"))
@@ -88,7 +89,7 @@ def shortlist_worktree(
       files[path.relative_to(root).as_posix()] = path.read_text(encoding="utf-8")
     except (OSError, UnicodeError):
       continue
-  return _rank(_documents_from(graph, files), question, limit)
+  return _rank(_documents_from(graph, files), facts, limit)
 
 
 def _documents(commit: str) -> dict[str, _Document]:
@@ -166,13 +167,25 @@ def _make_index(connection: sqlite3.Connection, documents: dict[str, _Document])
   )
 
 
-def _rank(documents: dict[str, _Document], question: str, limit: int) -> list[Candidate]:
-  terms = query_terms(question)
+def _rank(documents: dict[str, _Document], questions: list[str], limit: int) -> list[Candidate]:
+  terms = [t for q in questions if (t := query_terms(q))]
   if not terms:
     return []
   with closing(sqlite3.connect(":memory:")) as connection:
     _make_index(connection, documents)
-    return _query(connection, terms, limit)
+    ranked = [_query(connection, query, limit) for query in terms]
+  if len(ranked) == 1:
+    return ranked[0]
+  # One writer pick handles a chat's independent facts. Interleave their
+  # rankings before capping so a broad fact cannot take every slot.
+  unique = {}
+  for row in zip_longest(*ranked):
+    for item in row:
+      if item is not None:
+        unique[item.id] = item
+        if len(unique) == limit:
+          return list(unique.values())
+  return list(unique.values())
 
 
 def _query(connection: sqlite3.Connection, terms: list[str], limit: int) -> list[Candidate]:

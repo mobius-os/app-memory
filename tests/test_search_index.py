@@ -95,7 +95,7 @@ def test_readers_stay_on_their_commit_while_writer_edits_and_publishes(memory):
 
   assert _ids(index, old, "earl") == ["tea"]
   assert _ids(index, old, "green") == []
-  assert [item.id for item in index.shortlist_worktree(staging, "green")] == ["tea"]
+  assert [item.id for item in index.shortlist_worktree(staging, ["green"])] == ["tea"]
   new = store.publish(staging)["commit"]
   assert new != old
   assert _ids(index, old, "green") == []
@@ -163,3 +163,14 @@ def test_candidate_prompt_keeps_distinct_metadata_without_repeating_identical_te
   ])
   assert complete
   assert rows.splitlines() == ["a | 図書館", "b | Stanica | Vozni red"]
+
+def test_writer_shortlist_gives_separate_facts_a_turn_before_the_cutoff(memory):
+  store, index, _ = memory
+  notes = {f"route-{n}": ("Railway timetable", "Train schedule", "") for n in range(5)}
+  notes["tea"] = ("Čaj", "Jutarnji ritual", "")
+  _publish(store, notes)
+
+  combined = index.shortlist_worktree(store.REPOSITORY, ["railway timetable", "jutarnji"], limit=2)
+  assert len(combined) == 2
+  assert combined[0].id.startswith("route-")
+  assert combined[1].id == "tea"

@@ -1283,7 +1283,7 @@ def _possible_updates(
       continue
     try:
       candidates = [
-        item for item in shortlist_worktree(staging, "\n".join(facts))
+        item for item in shortlist_worktree(staging, facts)
         if item.path not in _PROTECTED_DOCS
       ]
     except (OSError, UnicodeError, ValueError, sqlite3.Error) as exc:

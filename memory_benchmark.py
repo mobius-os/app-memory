@@ -19,14 +19,14 @@ import statistics
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from memory_index import shortlist
 from memory_search import (
   RESULT_EMPTY, RESULT_FAILED, RESULT_HIT, deep_replay_batch, retrieve_at,
 )
-from memory_store import STATE, load_recall_guidance, ready_pointer, read_revision_file
+from memory_store import STATE, latest_audit_rows, load_recall_guidance, read_jsonl, ready_pointer, read_revision_file
 
 BENCHMARK = STATE / "benchmark"
 REPLAY_SET = BENCHMARK / "replay-set.json"
@@ -67,19 +67,6 @@ def retrieve_shortlist(question: str, commit: str, _guidance: dict) -> ReplayRea
 READERS = {"live": retrieve_live, "deep": retrieve_deep, "shortlist": retrieve_shortlist}
 
 
-def _jsonl(pattern: str) -> list[dict]:
-  rows = []
-  for path in sorted(STATE.glob(pattern)):
-    for line in path.read_text(encoding="utf-8").splitlines():
-      try:
-        row = json.loads(line)
-      except ValueError:
-        continue
-      if isinstance(row, dict):
-        rows.append(row)
-  return rows
-
-
 def _paths(value) -> set[str]:
   return {item for item in value or () if isinstance(item, str)}
 
@@ -104,12 +91,13 @@ def freeze(size: int = DEFAULT_SIZE) -> dict:
   worth recalling carry no expectation to score and are left out.
   """
   questions = {
-    row["read_id"]: row["question"] for row in _jsonl("read-log/*.jsonl")
+    row["read_id"]: row["question"] for path in sorted((STATE / "read-log").glob("*.jsonl"))
+    for row in read_jsonl(path)
     if isinstance(row.get("read_id"), str) and isinstance(row.get("question"), str)
   }
   existing = _current_note_paths(_published_commit())
   cases: dict[str, dict] = {}
-  for audit in _jsonl("recall-audit/*.jsonl"):
+  for audit in latest_audit_rows(STATE):
     read_id = audit.get("read_id")
     if audit.get("outcome") not in {"ok", "miss"} or read_id not in questions:
       continue

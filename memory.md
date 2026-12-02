@@ -132,8 +132,9 @@ notes its saved facts update, contradict or duplicate, found the way live
 recall finds notes: the chat's facts are searched with the same full-text
 search (over the working tree the writer is editing, so tonight's earlier
 edits count) and its shortlist goes to one confined pick, through the
-writer's own provider, that sees only titles and descriptions. The shortlist
-is the ceiling: a note it does not return cannot be suggested. A failed
+writer's own provider, that sees only titles and descriptions. For multiple
+facts the writer interleaves their rankings before the shared limit.
+The shortlist is the ceiling: a note it does not return cannot be suggested. A failed
 search or pick leaves the item without suggestions, and the pick's provider
 calls are reported with the night's model work. These are suggestions the
 writer checks, never a relevance verdict. The writer chooses further complete note
