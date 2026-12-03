@@ -285,7 +285,7 @@ def test_published_input_leads_reach_an_unreviewed_map_beyond_one_hundred(state,
   graph = json.loads((staging / "graph.json").read_text())
   memory_runner._append_update_log(
     "night", None, {"commit": "a" * 40}, {}, [], [], graph, graph, None, None,
-    {}, {}, input_leads=[*projects, last],
+    {}, {}, owner_maintenance=[], input_leads=[*projects, last],
   )
   assert "mocs/people.md" in memory_runner._consolidation_candidates(staging, {})
   assert memory_runner._consolidation_item(staging, "mocs/people.md", {})["leads"] == [last]
@@ -1447,3 +1447,70 @@ def test_batch_result_keeps_only_accepted_map_review_origins(
     "mocs/projects.md": ["Recheck alpha-fact"],
   }
   assert result.input_leads == []
+
+
+def test_oversized_missing_description_is_owner_work_not_writer_wake(state, tmp_path):
+  staging = tmp_path / "staging"
+  graph = _graph(staging, {"projects": ["huge"]})
+  _note(staging / "notes/huge.md", "huge", "projects", "x" * 170_000)
+  graph["problems"] = [{"kind": "missing_description", "node": "huge", "severity": "warning"}]
+  (staging / "graph.json").write_text(json.dumps(graph))
+  path = "mocs/projects.md"
+  item = memory_runner._consolidation_item(staging, path, {})
+  assert item["member_paths"] == []
+  assert memory_runner._maintenance_flags(staging) == []
+  owner = memory_runner._maintenance_diagnostics(staging)
+  assert owner[0]["owner"] == "memory-owner"
+  assert not owner[0]["actionable_by_writer"]
+  assert any(item.get("body_chars", 0) > 170_000 for item in owner)
+  memory_runner._record_consolidation_attempt(path, member_offer=item["member_offer"])
+  memory_runner._record_consolidation_fingerprint(staging, path, {})
+  memory_runner._mark_consolidated_through_publication([path], graph=graph)
+  assert memory_runner._consolidation_candidates(staging, {}) == []
+
+
+def test_map_rewrite_protects_oversized_and_unreadable_graph_members(state, tmp_path):
+  staging = tmp_path / "staging"
+  _graph(staging, {"projects": ["visible", "huge", "unreadable"]})
+  _note(staging / "notes/huge.md", "huge", "projects", "x" * 170_000)
+  (staging / "notes/unreadable.md").unlink()
+  item = memory_runner._consolidation_item(staging, "mocs/projects.md", {})
+  assert item["member_paths"] == ["notes/visible.md"]
+  editable = memory_runner._editable_map(item)
+  assert editable["members"] == {"visible", "huge", "unreadable"}
+  with pytest.raises(memory_runner.ProposalValidationError) as error:
+    memory_runner._normalize_proposal(
+      _reviewed({"updates": [{"path": "mocs/projects.md",
+                             "content": _map_rewrite(["visible"])}]}),
+      allowed_chat_ids=set(), editable_map=editable,
+    )
+  assert error.value.code == "map_member_unlinked"
+
+
+def test_member_usage_acknowledges_only_delivered_bucket_after_publication(state, tmp_path):
+  staging = tmp_path / "staging"
+  graph = _graph(staging, {"projects": ["a", "b"]})
+  for slug in "ab":
+    _note(staging / "notes" / f"{slug}.md", slug, "projects", "x" * 90_000)
+  path = "mocs/projects.md"
+  usage = {"notes/a.md": {"needed": 0}}
+  first = memory_runner._consolidation_item(staging, path, usage)
+  assert first["member_paths"] == ["notes/a.md"]
+  memory_runner._record_consolidation_attempt(
+    path, omitted=first["omitted_member_paths"], member_offer=first["member_offer"],
+  )
+  memory_runner._record_consolidation_fingerprint(staging, path, usage)
+  # Failure leaves A's body and usage unacknowledged, and retries A's window.
+  assert memory_runner._consolidation_item(staging, path, usage)["member_paths"] == ["notes/a.md"]
+  memory_runner._mark_consolidated_through_publication([path], graph=graph)
+  usage = {"notes/a.md": {"needed": 1}}
+  second = memory_runner._consolidation_item(staging, path, usage)
+  assert second["member_paths"] == ["notes/b.md"]
+  memory_runner._record_consolidation_attempt(
+    path, omitted=second["omitted_member_paths"], member_offer=second["member_offer"],
+  )
+  memory_runner._record_consolidation_fingerprint(staging, path, usage)
+  assert memory_runner._consolidation_item(staging, path, usage)["member_paths"] == ["notes/b.md"]
+  memory_runner._mark_consolidated_through_publication([path], graph=graph)
+  assert memory_runner._consolidation_candidates(staging, usage) == [path]
+  assert memory_runner._consolidation_item(staging, path, usage)["member_paths"] == ["notes/a.md"]

@@ -219,10 +219,14 @@ due; they ride with the next review instead. The host fingerprints both the
 neighborhood and the usage evidence shown to the writer. One idle map rotates
 in, oldest first, only when usage counts cross a doubling threshold, a versioned
 member pass remains, or writer-fixable maintenance is flagged. A selected member
-version is acknowledged only after successful publication; failed publication
-retries the same window. A body larger than the host ceiling is reported with
-its size and a shorten-or-split action, but does not keep triggering paid reviews
-until it changes. An attempted review
+version and its delivered usage bucket are acknowledged only after successful
+publication; failed publication retries the same window. An unvisited body leads
+changed evidence in the same backlog so neither is starved. A body larger than
+the host ceiling is reported as owner maintenance with its size and a
+shorten-or-split action; its uneditable description is not a writer flag and
+does not keep triggering paid reviews until it changes. Transactional map
+rewrites protect every graph member, even oversized, shared, or unreadable
+bodies outside the bounded prompt. An attempted review
 remains due until its result is published. With no pending work, the night
 publishes without a writer call. Each item includes the selected members’ note
 bodies and usage records, plus bounded leads since the last successful review, so
@@ -361,8 +365,10 @@ as missing or over-long descriptions, bare map declarations, dangling links,
 and orphans.
 Clearing a flag is real work, so a maintenance-only run that promotes no new
 fact is still a complete, successful run. This list contains only writer-owned
-work. Documents whose frontmatter declares `managed_by` are maintained by that
-app boundary;
+work. Oversized members are owner diagnostics because the writer never receives
+their bodies; their graph warnings are excluded from writer maintenance flags.
+Documents whose frontmatter declares `managed_by` are maintained by that app
+boundary;
 their warnings are recorded once as typed owner diagnostics and must not be
 turned into prose follow-ups or worked around by the nightly writer.
 

@@ -1462,6 +1462,7 @@ def _member_versions(staging: Path, members: list[str]) -> dict[str, str]:
 
 def _member_pass_pending(
   cursor: dict, moc_path: str, versions: dict[str, str],
+  usage: dict[str, dict] | None = None,
 ) -> list[str]:
   passes = cursor.get("member_passes")
   saved = passes.get(moc_path) if isinstance(passes, dict) else None
@@ -1475,7 +1476,10 @@ def _member_pass_pending(
     return [path for path in _previously_omitted_members(moc_path) if path in versions]
   acknowledged = saved.get("acknowledged")
   acknowledged = acknowledged if isinstance(acknowledged, dict) else {}
-  return [path for path, digest in versions.items() if acknowledged.get(path) != digest]
+  evidence = saved.get("usage") if isinstance(saved.get("usage"), dict) else {}
+  return [path for path, digest in versions.items()
+          if acknowledged.get(path) != digest
+          or (usage is not None and evidence.get(path) != _usage_fingerprint([path], usage))]
 
 
 def _record_consolidation_attempt(
@@ -1542,6 +1546,8 @@ def _mark_consolidated_through_publication(
   offers = dict(offers) if isinstance(offers, dict) else {}
   passes = cursor.get("member_passes")
   passes = dict(passes) if isinstance(passes, dict) else {}
+  usage_seen = cursor.get("usage")
+  usage_seen = dict(usage_seen) if isinstance(usage_seen, dict) else {}
   members = _members_by_map(graph) if graph else {}
   records = _consolidation_log_records(min(progress.get(path, "") for path in moc_paths))
   now = datetime.now(UTC).isoformat()
@@ -1552,15 +1558,27 @@ def _mark_consolidated_through_publication(
       previous = previous if isinstance(previous, dict) and previous.get("version") == 1 else {}
       acknowledged = ({} if offer.get("new_pass") else
                       dict(previous.get("acknowledged") or {}))
+      evidence = ({} if offer.get("new_pass") else
+                  dict(previous.get("usage") or {}))
       versions = offer.get("versions") or {}
+      offered_evidence = offer.get("usage") or {}
       for member in offer.get("included") or []:
         if member in versions:
           acknowledged[member] = versions[member]
+          if member in offered_evidence:
+            evidence[member] = offered_evidence[member]
       # Removed members no longer occupy the pass. New or changed bodies
       # remain pending until their exact version is actually published.
       acknowledged = {member: digest for member, digest in acknowledged.items()
                       if member in members.get(path, [])}
-      passes[path] = {"version": 1, "acknowledged": acknowledged}
+      evidence = {member: digest for member, digest in evidence.items()
+                  if member in members.get(path, [])}
+      passes[path] = {"version": 1, "acknowledged": acknowledged,
+                      "usage": evidence}
+      if (offer.get("map_usage") and all(
+          evidence.get(member) == (offer.get("usage") or {}).get(member)
+          for member in versions)):
+        usage_seen[path] = offer["map_usage"]
     ids = [Path(path).stem, *(Path(member).stem for member in members.get(path, []))]
     delivered = set(offered.pop(path, []))
     # Only the actual prompt window is acknowledged. Older log leads outside
@@ -1595,6 +1613,7 @@ def _mark_consolidated_through_publication(
     **cursor, "attempted": attempted, "reviewed": reviewed,
     "pending_input_leads": pending, "pending_review_leads": review_pending,
     "offered_leads": offered, "member_offers": offers, "member_passes": passes,
+    "usage": usage_seen,
   })
 
 
@@ -1705,7 +1724,7 @@ def _consolidation_candidates(
   idle: list[str] = []
   for moc_path, members in maps.items():
     member_pending = _member_pass_pending(
-      cursor, moc_path, _member_versions(staging, members),
+      cursor, moc_path, _member_versions(staging, members), usage,
     )
     changed = fingerprints.get(moc_path) != _map_fingerprint(
       staging, moc_path, members,
@@ -1748,7 +1767,10 @@ def _record_consolidation_fingerprint(
   fingerprints[moc_path] = _map_fingerprint(staging, moc_path, members)
   usage_seen = cursor.get("usage")
   usage_seen = dict(usage_seen) if isinstance(usage_seen, dict) else {}
-  usage_seen[moc_path] = _usage_fingerprint([moc_path, *members], usage)
+  # A real offered window is acknowledged only by the publication close.
+  # The no-offer path supports legacy/test cursor setup.
+  if not (cursor.get("member_offers") or {}).get(moc_path):
+    usage_seen[moc_path] = _usage_fingerprint([moc_path, *members], usage)
   cursor["fingerprints"] = fingerprints
   cursor["usage"] = usage_seen
   _write_consolidation_cursor(cursor)
@@ -1879,10 +1901,27 @@ def _consolidation_item(
   )
   cursor = _read_consolidation_cursor()
   versions = _member_versions(staging, members)
-  pending = _member_pass_pending(cursor, moc_path, versions)
+  pending = _member_pass_pending(cursor, moc_path, versions, usage)
+  previous = (cursor.get("member_passes") or {}).get(moc_path) or {}
+  prior_bodies = previous.get("acknowledged") or {}
+  usage_seen = (cursor.get("usage") or {}).get(moc_path)
+  fresh_usage_pass = (
+    usage_seen != _usage_fingerprint([moc_path, *members], usage)
+    and all(prior_bodies.get(path) == digest for path, digest in versions.items())
+  )
+  if fresh_usage_pass:
+    pending = list(versions)
   # Prioritize the unacknowledged pass; a failed publication never advances it.
   waiting_order = {path: index for index, path in enumerate(pending)}
-  members.sort(key=lambda path: (waiting_order.get(path, len(waiting_order)), path))
+  saved_pass = (cursor.get("member_passes") or {}).get(moc_path) or {}
+  acknowledged = saved_pass.get("acknowledged") or {}
+  # Finish an unvisited body before re-reading a member whose usage changed
+  # mid-pass; otherwise fresh evidence can starve the older backlog.
+  members.sort(key=lambda path: (
+    0 if path in pending and acknowledged.get(path) != versions.get(path) else
+    1 if path in pending else 2,
+    waiting_order.get(path, len(waiting_order)), path,
+  ))
   note_contents: list[dict] = []
   omitted: list[str] = []
   oversized: list[dict] = []
@@ -1922,10 +1961,14 @@ def _consolidation_item(
       "content": moc_text,
     },
     "member_paths": [item["path"] for item in note_contents],
+    "graph_member_ids": member_ids,
     "omitted_member_paths": omitted,
     "oversized_member_bodies": oversized,
     "member_offer": {"version": 1, "versions": versions,
-                     "new_pass": not bool(pending),
+                     "map_usage": _usage_fingerprint([moc_path, *sorted(members)], usage),
+                     "usage": {path: _usage_fingerprint([path], usage)
+                               for path in versions},
+                     "new_pass": fresh_usage_pass or not bool(pending),
                      "included": [item["path"] for item in note_contents]},
     "leads": list(dict.fromkeys([
       *((pending_input if isinstance(pending_input, dict) else {}).get(moc_path, [])),
@@ -1951,12 +1994,12 @@ def _editable_map(consolidation: dict | None) -> dict | None:
   path = str(moc.get("path") or "")
   if not _ROUTE_PATH.fullmatch(path) or path == "index.md" or path in _PROTECTED_DOCS:
     return None
-  members = {
-    Path(str(item)).stem
-    for item in list(consolidation.get("member_paths") or [])
-    + list(consolidation.get("omitted_member_paths") or [])
-  }
-  return {"path": path, "members": members}
+  # Transactional protection comes from the complete graph, not from the
+  # prompt window: oversized, shared and unreadable bodies still belong here.
+  members = consolidation.get("graph_member_ids")
+  if not isinstance(members, list):
+    return None
+  return {"path": path, "members": set(members)}
 
 
 def _graph_context_scale(staging: Path) -> dict[str, int]:
@@ -2007,6 +2050,30 @@ def _typed_maintenance_diagnostics(graph: dict) -> list[dict]:
   return diagnostics
 
 
+def _oversized_member_diagnostics(staging: Path, graph: dict) -> list[dict]:
+  """Owner work for bodies the bounded writer cannot read or safely edit."""
+  members = {path for paths in _members_by_map(graph).values() for path in paths}
+  result = []
+  for path in sorted(members):
+    source = staging / path
+    if source.is_symlink() or not source.is_file():
+      continue
+    try:
+      if source.stat().st_size <= _MAX_RELATED_NOTE_CONTENT_CHARS:
+        continue
+      size = len(source.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError):
+      continue
+    if size > _MAX_RELATED_NOTE_CONTENT_CHARS:
+      result.append({
+        "code": "memory.oversized_member_body", "path": path,
+        "owner": "memory-owner", "actionable_by_writer": False,
+        "body_chars": size, "limit_chars": _MAX_RELATED_NOTE_CONTENT_CHARS,
+        "action": "shorten or split this note before its body can be reviewed",
+      })
+  return result
+
+
 def _maintenance_diagnostics(staging: Path) -> list[dict]:
   graph_path = staging / "graph.json"
   if not graph_path.is_file():
@@ -2017,7 +2084,14 @@ def _maintenance_diagnostics(staging: Path) -> list[dict]:
     return []
   if not isinstance(value, dict):
     return []
-  return _typed_maintenance_diagnostics(value)
+  size_diagnostics = _oversized_member_diagnostics(staging, value)
+  oversized = {item["path"] for item in size_diagnostics}
+  diagnostics = _typed_maintenance_diagnostics(value)
+  for item in diagnostics:
+    if item["path"] in oversized:
+      item["owner"] = "memory-owner"
+      item["actionable_by_writer"] = False
+  return diagnostics + size_diagnostics
 
 
 def _maintenance_flags(staging: Path) -> list[dict]:
@@ -2340,7 +2414,7 @@ def _proposal_envelope(
   if consolidation is not None:
     payload["consolidation"] = {
       key: value for key, value in consolidation.items()
-      if key not in ("note_contents", "member_offer")
+      if key not in ("note_contents", "member_offer", "graph_member_ids")
     }
   included_chats = []
   handles = _source_handles(chats)
@@ -3726,6 +3800,7 @@ def _append_update_log(
   model_work: dict,
   recall_guidance: dict,
   *,
+  owner_maintenance: list[dict],
   consolidated_mocs: list[str] | None = None,
   input_leads: list[str] | None = None,
   map_review_leads: dict[str, list[str]] | None = None,
@@ -3761,10 +3836,7 @@ def _append_update_log(
       "before": _topology_counts(baseline),
       "after": _topology_counts(graph),
     },
-    "owner_maintenance": [
-      item for item in _typed_maintenance_diagnostics(graph)
-      if not item["actionable_by_writer"]
-    ],
+    "owner_maintenance": owner_maintenance,
     "followups": proposal.get("followups") if isinstance(proposal.get("followups"), list) else [],
     "writer_self_reviews": (
       proposal.get("writer_self_reviews")
@@ -4793,6 +4865,10 @@ async def run() -> int:
       changed = list(dict.fromkeys(changed))
     graph = build_graph(staging, usage=load_usage())
     graph_scale = _graph_context_scale(staging)
+    owner_maintenance = [
+      item for item in _maintenance_diagnostics(staging)
+      if not item["actionable_by_writer"]
+    ]
     # Only structural errors block publication. Quality warnings ride along in
     # graph.json and run evidence, but do not fail an otherwise-valid commit.
     _assert_publishable_graph(graph)
@@ -4882,10 +4958,7 @@ async def run() -> int:
       "recall_guidance": recall_guidance_status,
       "graph_scale": graph_scale,
       "personalization_profile": profile_status,
-      "owner_maintenance": [
-        item for item in _typed_maintenance_diagnostics(graph)
-        if not item["actionable_by_writer"]
-      ],
+      "owner_maintenance": owner_maintenance,
       **_capture_intake_status(intake),
       "topology": {
         "before": _topology_counts(baseline),
@@ -4915,6 +4988,7 @@ async def run() -> int:
           outcome.model,
           status["model_work"],
           recall_guidance_status,
+          owner_maintenance=owner_maintenance,
           consolidated_mocs=list(consolidation.accepted_mocs),
           input_leads=consolidation.input_leads,
           map_review_leads=consolidation.map_review_leads,
