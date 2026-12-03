@@ -438,6 +438,49 @@ def test_live_exposure_names_the_stage_of_the_lookup_that_lost_a_note(live, stag
   assert memory_runner._live_exposure({"live": live}, "notes/x.md") == stage
 
 
+def test_lexical_fallback_audit_does_not_claim_model_rejected_shortlisted_note(
+  graph, monkeypatch, tmp_path,
+):
+  trace = {
+    "read_id": "fallback-read", "at": "2026-11-28T01:00:00+00:00",
+    "question": "Where does Jun live?", "commit": "a" * 40,
+    "candidates": [],
+    "traversal": {
+      "method": "search_pick", "stop_reason": "selector_unavailable",
+      "opened": [{"path": "notes/friend-jun-lives-in-alderport.md", "rank": 1}],
+      "decisions": [{"source": "lexical_fallback", "selected": []}],
+    },
+  }
+  replay = {"read_id": "fallback-read", "selected": [
+    "notes/friend-jun-lives-in-alderport.md",
+  ], "reason": "Relevant address"}
+  audit = memory_runner._audit_reads("a" * 40, [trace], [replay])[0]
+  compact = json.loads(memory_runner._proposal_data(graph, [], [audit]))["read_audits"][0]
+  assert compact["live"]["source"] == "lexical_fallback"
+  assert compact["live"]["stop_reason"] == "selector_unavailable"
+  assert compact["deep"]["missed_exposure"] == {
+    "notes/friend-jun-lives-in-alderport.md": "selector_unavailable",
+  }
+  prompt = memory_runner._proposal_prompt(graph, [], [audit])
+  assert "do not infer that the model" in prompt
+
+  state = tmp_path / "state"
+  monkeypatch.setattr(memory_runner, "STATE", state)
+  monkeypatch.setattr(memory_runner, "_RECALL_STATS", state / "recall-stats.json")
+  memory_runner._record_recall_audits("run-1", [audit], {"read_audits": [{
+    "read_id": "fallback-read", "outcome": "miss", "overreach": False,
+    "missed_nodes": ["notes/friend-jun-lives-in-alderport.md"],
+    "overselected_nodes": [], "reason": "lexical fallback missed it",
+  }]}, {"nodes": [], "edges": []})
+  row = memory_runner.read_jsonl(next((state / "recall-audit").glob("*.jsonl")))[0]
+  assert (row["live_source"], row["miss_class"]) == (
+    "lexical_fallback", "selector_unavailable",
+  )
+  stats = json.loads((state / "recall-stats.json").read_text())
+  assert stats["selector_unavailable_misses"] == 1
+  assert stats["selection_misses"] == 0
+
+
 def test_retrieval_card_and_cue_edit_for_a_missed_note_passes_validation(graph, monkeypatch):
   card = ALDERPORT.replace(
     "description: Jun settled in Alderport in April 2031.",

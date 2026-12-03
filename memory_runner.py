@@ -117,7 +117,7 @@ _RECENT_AUDIT_KEYS = (
   "schema", "run_id", "read_id", "at", "question_sha256", "outcome",
   "overreach", "miss_class", "reason", "host_selection_override",
   "usefulness", "hindsight_reason", "deep_recall", "deep_noise",
-  "verdict_source", "live_method",
+  "verdict_source", "live_method", "live_source",
 )
 _RUN_TIMEOUT_SECONDS = int(os.environ.get("MEMORY_TIMEOUT", "3600"))
 # Lookups replayed per reference call. The catalogue dominates each call, so
@@ -716,6 +716,9 @@ def _live_exposure(audit: dict, path: str) -> str:
   The labels follow the lookup that produced the trace (`live.method`).
   Search-pick lookups (current):
 
+  - `selector_unavailable`: the model selector did not produce a usable pick;
+    lexical fallback chose instead. Its omissions are not model rejections.
+
   - `shortlisted_not_selected`: the full-text shortlist surfaced it and the
     selector saw only its title and description, then passed it over.
   - `not_shortlisted`: not returned within the shortlist, so the selector
@@ -731,6 +734,8 @@ def _live_exposure(audit: dict, path: str) -> str:
   - `not_reached`: no opened map listed it.
   """
   live = audit.get("live") if isinstance(audit.get("live"), dict) else {}
+  if live.get("source") == "lexical_fallback" or live.get("stop_reason") == "selector_unavailable":
+    return "selector_unavailable"
   if live.get("method") == "search_pick":
     shortlisted = any(
       isinstance(item, dict) and item.get("path") == path
@@ -924,11 +929,14 @@ def _audit_reads(
       if isinstance(item, dict)
     ] if isinstance(traversal.get("frontier_at_stop"), list) else []
     live_guidance = None
+    live_source = None
     decisions = traversal.get("decisions")
     if isinstance(decisions, list):
       for decision in reversed(decisions):
         if not isinstance(decision, dict):
           continue
+        if live_source is None and isinstance(decision.get("source"), str):
+          live_source = decision["source"]
         candidate = decision.get("selection_guidance")
         if isinstance(candidate, dict):
           live_guidance = candidate
@@ -944,6 +952,10 @@ def _audit_reads(
       "question": str(trace["question"]),
       "live": {
         "method": method,
+        "source": live_source or (
+          "lexical_fallback" if traversal.get("stop_reason") == "selector_unavailable"
+          else None
+        ),
         # A search-pick trace's `opened` is the shortlist whose titles and
         # descriptions the selector saw; no body was read and no map opened.
         **({"shortlisted": live_opened} if method == "search_pick" else {
@@ -1454,11 +1466,15 @@ def _record_consolidation_attempt(
   })
 
 
-def _mark_consolidated_through_publication(moc_paths: list[str]) -> None:
+def _mark_consolidated_through_publication(
+  moc_paths: list[str], *, input_leads: list[str] | None = None,
+  graph: dict | None = None,
+) -> None:
   """Move consolidated maps' attempt and review times past this run's log.
 
   The run's follow-ups are written at publication, after each map's item. A
-  map's own follow-ups are not new leads for it, so only later ones count.
+  map's own follow-ups are not new leads for it. Input leads from other
+  items in this run were not visible to its review, so carry those once.
   """
   if not moc_paths:
     return
@@ -1466,11 +1482,21 @@ def _mark_consolidated_through_publication(moc_paths: list[str]) -> None:
   attempted = _load_consolidation_cursor()
   reviewed = cursor.get("reviewed")
   reviewed = dict(reviewed) if isinstance(reviewed, dict) else {}
+  pending = cursor.get("pending_input_leads")
+  pending = dict(pending) if isinstance(pending, dict) else {}
+  members = _members_by_map(graph) if graph and input_leads else {}
   now = datetime.now(UTC).isoformat()
   attempted.update({path: now for path in moc_paths})
   reviewed.update({path: now for path in moc_paths})
+  for path in moc_paths:
+    ids = [Path(path).stem, *(Path(member).stem for member in members.get(path, []))]
+    unread = pending.pop(path, [])[_MAX_CONSOLIDATION_LEADS:]
+    matching = list(dict.fromkeys([*unread, *_matching_leads(input_leads or [], ids)]))
+    if matching:
+      pending[path] = matching
   _write_consolidation_cursor({
     **cursor, "attempted": attempted, "reviewed": reviewed,
+    "pending_input_leads": pending,
   })
 
 
@@ -1490,6 +1516,10 @@ def _map_members(staging: Path) -> dict[str, list[str]]:
     graph = json.loads((staging / "graph.json").read_text(encoding="utf-8"))
   except (OSError, ValueError):
     return {}
+  return _members_by_map(graph)
+
+
+def _members_by_map(graph: dict) -> dict[str, list[str]]:
   nodes = [node for node in graph.get("nodes") or () if isinstance(node, dict)]
   maps = {
     str(node.get("id")): str(node.get("path"))
@@ -1563,6 +1593,8 @@ def _consolidation_candidates(
   usage_seen = usage_seen if isinstance(usage_seen, dict) else {}
   omitted = cursor.get("omitted")
   omitted = omitted if isinstance(omitted, dict) else {}
+  pending = cursor.get("pending_input_leads")
+  pending = pending if isinstance(pending, dict) else {}
   # A flag can be cleared only from an item that holds the flagged node.
   flagged = {str(item.get("path") or "") for item in _maintenance_flags(staging)}
   due: list[str] = []
@@ -1579,7 +1611,7 @@ def _consolidation_candidates(
     # A proposal accepted in staging can still fail to publish. Neither its
     # fingerprint nor its attempt timestamp proves the review landed.
     unpublished = attempted.get(moc_path, "") != progress.get(moc_path, "")
-    if changed or led or unpublished:
+    if changed or led or unpublished or pending.get(moc_path):
       due.append(moc_path)
     elif (
       moc_path in flagged
@@ -1625,6 +1657,14 @@ def _lead_texts(followups: object, self_reviews: object) -> list[str]:
   return texts
 
 
+def _matching_leads(texts: list[str], ids: list[str]) -> list[str]:
+  needles = [value for value in ids if value]
+  return list(dict.fromkeys(
+    text[:600] for text in texts
+    if isinstance(text, str) and any(needle in text for needle in needles)
+  ))
+
+
 def _consolidation_leads(
   ids: list[str], since: str = "", *, new_input_only: bool = False,
 ) -> list[str]:
@@ -1639,8 +1679,7 @@ def _consolidation_leads(
   leads back into the neighborhood they concern closes that loop inside Memory;
   they are data for judgment, not instructions.
   """
-  needles = [value for value in ids if value]
-  if not needles:
+  if not any(ids):
     return []
   try:
     files = sorted((STATE / "update-log").glob("*.jsonl"))
@@ -1664,9 +1703,8 @@ def _consolidation_leads(
         texts = _lead_texts(
           record.get("followups"), record.get("writer_self_reviews"),
         )
-      for text in texts:
-        snippet = text[:600]
-        if snippet not in leads and any(needle in text for needle in needles):
+      for snippet in _matching_leads(texts, ids):
+        if snippet not in leads:
           leads.append(snippet)
           if new_input_only or len(leads) >= _MAX_CONSOLIDATION_LEADS:
             return leads
@@ -1741,10 +1779,12 @@ def _consolidation_item(
     },
     "member_paths": [item["path"] for item in note_contents],
     "omitted_member_paths": omitted,
-    "leads": _consolidation_leads(
-      [moc_id, *member_ids],
-      since=_review_progress().get(moc_path, ""),
-    ),
+    "leads": list(dict.fromkeys([
+      *_read_consolidation_cursor().get("pending_input_leads", {}).get(moc_path, []),
+      *_consolidation_leads(
+        [moc_id, *member_ids], since=_review_progress().get(moc_path, ""),
+      ),
+    ]))[:_MAX_CONSOLIDATION_LEADS],
     "member_usage": {
       item["path"]: usage.get(item["path"], {"needed": 0, "overreach": 0})
       for item in note_contents
@@ -2431,7 +2471,11 @@ Complete all four nightly duties in one coherent pass:
    wording. Phrase the card for the kind of request this lookup represents,
    not this one query's exact words, and never add a fact the note does not
    support. `deep.missed_exposure` says where live recall lost each note.
-   `live.method` names the lookup. For `search_pick` (current) a full-text
+   `live.method` names the lookup and `live.source` names who selected.
+   `selector_unavailable` means the model selector did not make a usable
+   choice and lexical fallback selected instead: do not infer that the model
+   saw and rejected a shortlisted note, and do not coach it from that miss.
+   For `search_pick` (current) a full-text
    search over every note's title, description and body shortlisted
    `live.shortlisted`, and the selector chose from their titles and
    descriptions alone, reading no body and opening no map:
@@ -3668,6 +3712,7 @@ def _recall_stats_from_log(prior: dict, graph: dict | None = None) -> dict:
   route_misses = count("miss_class", "route")
   continuation_misses = count("miss_class", "continuation")
   selection_misses = count("miss_class", "selection")
+  selector_unavailable_misses = count("miss_class", "selector_unavailable")
   overrides = count("host_selection_override", True)
   usefulness_counts = {
     key: count("usefulness", key)
@@ -3698,6 +3743,7 @@ def _recall_stats_from_log(prior: dict, graph: dict | None = None) -> dict:
     "continuation_miss_rate": continuation_misses / total if total else 0.0,
     "selection_misses": selection_misses,
     "selection_miss_rate": selection_misses / total if total else 0.0,
+    "selector_unavailable_misses": selector_unavailable_misses,
     "host_selection_overrides": overrides,
     "model_to_host_selection_override_rate": overrides / total if total else 0.0,
     "graph_nodes": len(graph.get("nodes") or []) if graph is not None else prior.get("graph_nodes", 0),
@@ -3712,7 +3758,7 @@ def _recall_stats_from_log(prior: dict, graph: dict | None = None) -> dict:
         "misses": sum(row.get("outcome") == "miss" for row in subset),
         "overreaches": sum(row.get("overreach") is True for row in subset),
         **{f"{kind}_misses": sum(row.get("miss_class") == kind for row in subset)
-           for kind in ("route", "continuation", "selection")},
+           for kind in ("route", "continuation", "selection", "selector_unavailable")},
       }
       for method in sorted({row.get("live_method") or "walk" for row in judged})
       for subset in [[row for row in judged
@@ -3750,7 +3796,9 @@ def _record_recall_audits(
       }
       # `route`: the lookup never put the note in front of the selector (a
       # walk never reached it, or the search did not shortlist it).
-      if exposure & {"opened_not_selected", "shortlisted_not_selected"}:
+      if "selector_unavailable" in exposure:
+        miss_class = "selector_unavailable"
+      elif exposure & {"opened_not_selected", "shortlisted_not_selected"}:
         miss_class = "selection"
       elif "listed_not_opened" in exposure:
         miss_class = "continuation"
@@ -3780,6 +3828,7 @@ def _record_recall_audits(
         str(audit.get("question") or "").encode("utf-8"),
       ).hexdigest(),
       "live_method": audit.get("live", {}).get("method") or "walk",
+      "live_source": audit.get("live", {}).get("source"),
       "live_selected": list(audit.get("live", {}).get("selected") or []),
       "live_stop_reason": audit.get("live", {}).get("stop_reason"),
       "live_frontier_at_stop": list(
@@ -4709,7 +4758,10 @@ async def run() -> int:
           consolidated_mocs=list(consolidation.accepted_mocs),
           input_leads=consolidation.input_leads,
         )
-        _mark_consolidated_through_publication(list(consolidation.accepted_mocs))
+        _mark_consolidated_through_publication(
+          list(consolidation.accepted_mocs),
+          input_leads=consolidation.input_leads, graph=graph,
+        )
       _record_recall_audits(
         run_id,
         [*replayed_audits, *settled_backlog],

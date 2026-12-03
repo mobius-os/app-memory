@@ -222,8 +222,10 @@ members remain, or writer-fixable maintenance is flagged. An attempted review
 remains due until its result is published. With no pending work, the night
 publishes without a writer call. Each item includes the selected members’ note
 bodies and usage records, plus bounded leads since the last successful review, so
-merging, superseding, and retiring remain possible. Each proposal is
-transactional: if it would demote a specifically routed node into Unfiled,
+merging, superseding, and retiring remain possible. Input leads written by
+other items in the same run as a map review are carried to that map's next
+review once; publication clears them only after a successful review. Each
+proposal is transactional: if it would demote a specifically routed node into Unfiled,
 only that proposal is rolled back and its source remains queued. A rejected
 item is deferred to a later night; the lane continues, and stops for the night
 only after several consecutive rejections. Earlier accepted proposals still
@@ -309,6 +311,9 @@ labels each missed note `shortlisted_not_selected` (shown but not picked) or
 `not_shortlisted` (not returned within the shortlist: either its text did
 not match the request, or it ranked below the shortlist's boundary); traces
 recorded before the search pick have no method and keep the walk's labels.
+When `live.source` is `lexical_fallback` and the stop reason is
+`selector_unavailable`, a miss is classified as selector unavailable, not as
+evidence that a model saw and rejected a shortlisted note.
 The label does not say which of the two applies. The writer checks, by
 comparing the request's words against the note's title, description, cues
 and body, before rewriting a description: only a vocabulary gap is repaired

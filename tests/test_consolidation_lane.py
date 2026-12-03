@@ -230,6 +230,61 @@ def test_a_map_review_on_a_night_that_filed_facts_cannot_wake_neighbors(
   assert memory_runner._consolidation_candidates(staging, {}) == []
 
 
+def test_same_run_input_lead_reaches_already_reviewed_map_once(state, tmp_path):
+  staging = tmp_path / "staging"
+  _shared_graph(staging)
+  _settle(staging, "people", "projects")
+  lead = "Revisit b"
+  _publish_followups(
+    state, [lead], consolidated=["people"], input_leads=[lead],
+  )
+  # Publication, unlike the review item, knows the run's input leads.
+  memory_runner._mark_consolidated_through_publication(
+    ["mocs/people.md"], input_leads=[lead], graph=json.loads((staging / "graph.json").read_text()),
+  )
+  assert memory_runner._consolidation_candidates(staging, {}) == ["mocs/people.md"]
+  assert memory_runner._consolidation_item(staging, "mocs/people.md", {})["leads"] == [lead]
+  # A failed review or unpublished retry must leave the lead pending.
+  memory_runner._record_consolidation_attempt("mocs/people.md")
+  assert memory_runner._consolidation_candidates(staging, {}) == ["mocs/people.md"]
+  assert memory_runner._consolidation_item(staging, "mocs/people.md", {})["leads"] == [lead]
+  _settle(staging, "people")
+  assert memory_runner._consolidation_candidates(staging, {}) == []
+  assert lead not in memory_runner._consolidation_item(staging, "mocs/people.md", {})["leads"]
+
+
+def test_same_run_input_leads_over_one_prompt_window_are_not_acknowledged_early(
+  state, tmp_path, monkeypatch,
+):
+  staging = tmp_path / "staging"
+  _shared_graph(staging)
+  _settle(staging, "people", "projects")
+  monkeypatch.setattr(memory_runner, "_MAX_CONSOLIDATION_LEADS", 1)
+  path = "mocs/people.md"
+  leads = ["First revisit b", "Then revisit b"]
+  memory_runner._mark_consolidated_through_publication(
+    [path], input_leads=leads, graph=json.loads((staging / "graph.json").read_text()),
+  )
+  for lead in leads:
+    assert memory_runner._consolidation_candidates(staging, {}) == [path]
+    assert memory_runner._consolidation_item(staging, path, {})["leads"] == [lead]
+    _settle(staging, "people")
+  assert memory_runner._consolidation_candidates(staging, {}) == []
+
+
+def test_same_run_map_review_followup_does_not_become_pending_input(state, tmp_path):
+  staging = tmp_path / "staging"
+  _shared_graph(staging)
+  _settle(staging, "people", "projects")
+  _publish_followups(
+    state, ["Keep shared-fact separate"], consolidated=["people"], input_leads=[],
+  )
+  memory_runner._mark_consolidated_through_publication(
+    ["mocs/people.md"], input_leads=[], graph=json.loads((staging / "graph.json").read_text()),
+  )
+  assert memory_runner._consolidation_candidates(staging, {}) == []
+
+
 def test_a_lead_reaches_its_map_however_many_nights_pass_first(state, tmp_path):
   staging = tmp_path / "staging"
   _shared_graph(staging)

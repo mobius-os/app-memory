@@ -905,7 +905,7 @@ AUDIT_ROW_FIELDS = frozenset({
   "last_attempt_at", "review_attempts", "review_failure",
   "overreach", "miss_class", "reason", "host_selection_override",
   "usefulness", "hindsight_reason", "verdict_source",
-  "live_method", "live_selected", "missed_nodes", "overselected_nodes",
+  "live_method", "live_source", "live_selected", "missed_nodes", "overselected_nodes",
   "deep_selected", "deep_reason", "deep_revision", "deep_recall", "deep_noise",
 })
 

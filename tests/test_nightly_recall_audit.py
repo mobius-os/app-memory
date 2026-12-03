@@ -985,7 +985,7 @@ def test_failed_publication_does_not_apply_coaching_or_settle_review(monkeypatch
   monkeypatch.setattr(memory_runner, "refresh_profile", lambda **_kwargs: {})
   monkeypatch.setattr(memory_runner, "consume_captures", lambda *_a: None)
   monkeypatch.setattr(memory_runner, "_append_update_log", lambda *_a, **_k: None)
-  monkeypatch.setattr(memory_runner, "_mark_consolidated_through_publication", lambda *_a: None)
+  monkeypatch.setattr(memory_runner, "_mark_consolidated_through_publication", lambda *_a, **_kw: None)
   assert asyncio.run(memory_runner.run()) == 0
   assert len(recorded) == 1
   final_verdicts = recorded[0][2]["read_audits"]
@@ -1091,7 +1091,7 @@ def test_failed_audits_are_retained_without_starving_unattempted_reads(
   monkeypatch.setattr(memory_runner, "refresh_profile", lambda **_kwargs: {})
   monkeypatch.setattr(memory_runner, "consume_captures", lambda *_a: None)
   monkeypatch.setattr(memory_runner, "_append_update_log", lambda *_a, **_k: None)
-  monkeypatch.setattr(memory_runner, "_mark_consolidated_through_publication", lambda *_a: None)
+  monkeypatch.setattr(memory_runner, "_mark_consolidated_through_publication", lambda *_a, **_kw: None)
 
   calls.append([])
   assert asyncio.run(memory_runner.run()) == 0
@@ -2299,6 +2299,7 @@ def test_recall_stats_split_route_miss_overreach_and_graph_scale(monkeypatch, tm
   assert stats["by_method"] == {"walk": {
     "reads_judged": 1, "misses": 1, "overreaches": 1, "route_misses": 1,
     "continuation_misses": 0, "selection_misses": 0,
+    "selector_unavailable_misses": 0,
   }}
   assert stats["usefulness_counts"] == {
     "helpful": 0, "mixed": 1, "unused": 0, "harmful": 0, "unknown": 0,
@@ -2940,6 +2941,7 @@ def test_recall_stats_separate_legacy_walk_audits_from_search_pick_audits(
   assert stats["by_method"]["search_pick"] == {
     "reads_judged": 1, "misses": 1, "overreaches": 0, "route_misses": 0,
     "continuation_misses": 0, "selection_misses": 1,
+    "selector_unavailable_misses": 0,
   }
   assert {row["read_id"]: row["live_method"] for row in stats["recent"]} == {
     "walk-read": "walk", "search-read": "search_pick",
