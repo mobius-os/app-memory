@@ -57,6 +57,17 @@ index of 530 notes took about 153 ms median on the test instance. Tests
 cover same-language matching in Bosnian, Spanish, Russian and Arabic.
 Cross-language matching is not provided by this lexical ranker.
 
+A separate eight-case final-selection replay compared the installed English-tuned
+reader with the proposed Unicode reader on the same questions, graph revisions,
+and selector guidance. Each arm ran once per case on the configured Claude
+default, alternating which ran first. Across 82 judged needed-note occurrences,
+the shortlists contained 80 versus 75; the final picks contained 75 versus 71
+needed notes and 30 versus 26 extras. Mean per-question recall was 94.3% versus
+90.9%; pooled precision was 71.4% versus 73.2%. Provider-reported tokens
+fell from 408,692 to 389,518 (4.7%). This small positive-case replay measures
+a tradeoff, not equivalent quality, general multilingual accuracy, or a billing
+guarantee. Labels came from audits of installed reads, not a blind human panel.
+
 Unicode word matching is not word segmentation for every writing system:
 a short term inside an uninterrupted Chinese or Japanese sentence can be
 missed. A trigram index would change short-term and accent matching, not
