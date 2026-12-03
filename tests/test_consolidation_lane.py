@@ -681,14 +681,105 @@ def test_oversized_neighborhood_visits_every_member_before_repeating(state, tmp_
     _note(staging / "notes" / f"{slug}.md", slug, "projects", "x" * 60_000)
 
   passes = []
-  for _ in range(6):
+  graph = json.loads((staging / "graph.json").read_text())
+  for _ in range(3):
     item = memory_runner._consolidation_item(staging, "mocs/projects.md", {})
     passes.append([Path(path).stem for path in item["member_paths"]])
     memory_runner._record_consolidation_attempt(
       "mocs/projects.md", omitted=item["omitted_member_paths"],
+      member_offer=item["member_offer"],
+    )
+    memory_runner._record_consolidation_fingerprint(staging, "mocs/projects.md", {})
+    memory_runner._mark_consolidated_through_publication(
+      ["mocs/projects.md"], graph=graph,
     )
 
-  assert passes == [["a", "b"], ["c", "d"], ["e", "f"]] * 2
+  assert passes == [["a", "b"], ["c", "d"], ["e", "f"]]
+  assert memory_runner._consolidation_candidates(staging, {}) == []
+
+
+def test_member_pass_does_not_advance_on_failed_publication(state, tmp_path):
+  staging = tmp_path / "staging"
+  graph = _graph(staging, {"projects": list("abc")})
+  for slug in "abc":
+    _note(staging / "notes" / f"{slug}.md", slug, "projects", "x" * 90_000)
+  path = "mocs/projects.md"
+  first = memory_runner._consolidation_item(staging, path, {})
+  assert first["member_paths"] == ["notes/a.md"]
+  memory_runner._record_consolidation_attempt(
+    path, omitted=first["omitted_member_paths"], member_offer=first["member_offer"],
+  )
+  assert memory_runner._consolidation_item(staging, path, {})["member_paths"] == first["member_paths"]
+  assert memory_runner._consolidation_candidates(staging, {}) == [path]
+  memory_runner._record_consolidation_fingerprint(staging, path, {})
+  memory_runner._mark_consolidated_through_publication([path], graph=graph)
+  assert memory_runner._consolidation_item(staging, path, {})["member_paths"] == ["notes/b.md"]
+  assert memory_runner._consolidation_candidates(staging, {}) == [path]
+
+
+def test_member_pass_reopens_changed_member_and_new_membership(state, tmp_path):
+  staging = tmp_path / "staging"
+  graph = _graph(staging, {"projects": ["a", "b"]})
+  for slug in "ab":
+    _note(staging / "notes" / f"{slug}.md", slug, "projects", "x" * 90_000)
+  path = "mocs/projects.md"
+  for _ in range(2):
+    item = memory_runner._consolidation_item(staging, path, {})
+    memory_runner._record_consolidation_attempt(
+      path, omitted=item["omitted_member_paths"], member_offer=item["member_offer"],
+    )
+    memory_runner._record_consolidation_fingerprint(staging, path, {})
+    memory_runner._mark_consolidated_through_publication([path], graph=graph)
+  assert memory_runner._consolidation_candidates(staging, {}) == []
+  _note(staging / "notes" / "a.md", "a", "projects", "changed" + "x" * 90_000)
+  graph = _graph(staging, {"projects": ["a", "b", "c"]})
+  _note(staging / "notes" / "a.md", "a", "projects", "changed" + "x" * 90_000)
+  _note(staging / "notes" / "b.md", "b", "projects", "x" * 90_000)
+  assert memory_runner._consolidation_candidates(staging, {}) == [path]
+  assert memory_runner._consolidation_item(staging, path, {})["member_paths"] == ["notes/a.md", "notes/c.md"]
+
+
+def test_single_oversized_member_is_diagnostic_not_perpetual_pending(state, tmp_path):
+  staging = tmp_path / "staging"
+  graph = _graph(staging, {"projects": ["huge"]})
+  _note(staging / "notes" / "huge.md", "huge", "projects", "x" * 170_000)
+  path = "mocs/projects.md"
+  item = memory_runner._consolidation_item(staging, path, {})
+  assert item["member_paths"] == item["omitted_member_paths"] == []
+  assert item["oversized_member_bodies"][0]["path"] == "notes/huge.md"
+  assert "split" in item["oversized_member_bodies"][0]["action"]
+  memory_runner._record_consolidation_attempt(path, member_offer=item["member_offer"])
+  memory_runner._record_consolidation_fingerprint(staging, path, {})
+  memory_runner._mark_consolidated_through_publication([path], graph=graph)
+  assert memory_runner._consolidation_candidates(staging, {}) == []
+
+
+def test_usage_wake_starts_a_fresh_member_pass(state, tmp_path):
+  staging = tmp_path / "staging"
+  graph = _graph(staging, {"projects": ["a", "b"]})
+  for slug in "ab":
+    _note(staging / "notes" / f"{slug}.md", slug, "projects", "x" * 90_000)
+  path = "mocs/projects.md"
+  usage = {}
+  for _ in range(2):
+    item = memory_runner._consolidation_item(staging, path, usage)
+    memory_runner._record_consolidation_attempt(
+      path, omitted=item["omitted_member_paths"], member_offer=item["member_offer"],
+    )
+    memory_runner._record_consolidation_fingerprint(staging, path, usage)
+    memory_runner._mark_consolidated_through_publication([path], graph=graph)
+  assert memory_runner._consolidation_candidates(staging, usage) == []
+  usage = {"notes/a.md": {"needed": 1}}
+  assert memory_runner._consolidation_candidates(staging, usage) == [path]
+  item = memory_runner._consolidation_item(staging, path, usage)
+  assert item["member_paths"] == ["notes/a.md"]
+  memory_runner._record_consolidation_attempt(
+    path, omitted=item["omitted_member_paths"], member_offer=item["member_offer"],
+  )
+  memory_runner._record_consolidation_fingerprint(staging, path, usage)
+  memory_runner._mark_consolidated_through_publication([path], graph=graph)
+  assert memory_runner._consolidation_candidates(staging, usage) == [path]
+  assert memory_runner._consolidation_item(staging, path, usage)["member_paths"] == ["notes/b.md"]
 
 
 def test_member_rotation_keeps_waiting_order_when_members_change(state, tmp_path):

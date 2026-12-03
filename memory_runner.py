@@ -1444,9 +1444,44 @@ def _previously_omitted_members(moc_path: str) -> list[str]:
   return [str(path) for path in paths] if isinstance(paths, list) else []
 
 
+def _member_versions(staging: Path, members: list[str]) -> dict[str, str]:
+  """Version each available body; an unfit body cannot enter a writer pass."""
+  versions = {}
+  for path in members:
+    source = staging / path
+    if source.is_symlink() or not source.is_file():
+      continue
+    try:
+      body = source.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+      continue
+    if len(body) <= _MAX_RELATED_NOTE_CONTENT_CHARS:
+      versions[path] = hashlib.sha256(body.encode()).hexdigest()
+  return versions
+
+
+def _member_pass_pending(
+  cursor: dict, moc_path: str, versions: dict[str, str],
+) -> list[str]:
+  passes = cursor.get("member_passes")
+  saved = passes.get(moc_path) if isinstance(passes, dict) else None
+  if not isinstance(saved, dict) or saved.get("version") != 1:
+    offers = cursor.get("member_offers")
+    offer = offers.get(moc_path) if isinstance(offers, dict) else None
+    if isinstance(offer, dict) and offer.get("version") == 1:
+      # An uncommitted attempt must retry its own window, not the next one.
+      included = offer.get("included") or []
+      return [path for path in included if path in versions]
+    return [path for path in _previously_omitted_members(moc_path) if path in versions]
+  acknowledged = saved.get("acknowledged")
+  acknowledged = acknowledged if isinstance(acknowledged, dict) else {}
+  return [path for path, digest in versions.items() if acknowledged.get(path) != digest]
+
+
 def _record_consolidation_attempt(
   moc_path: str, *, omitted: list[str] | None = None,
   offered_leads: list[str] | None = None,
+  member_offer: dict | None = None,
 ) -> None:
   cursor = _read_consolidation_cursor()
   attempted = _load_consolidation_cursor()
@@ -1458,6 +1493,12 @@ def _record_consolidation_attempt(
   offered = cursor.get("offered_leads")
   offered = dict(offered) if isinstance(offered, dict) else {}
   offered[moc_path] = list(offered_leads or [])
+  offers = cursor.get("member_offers")
+  offers = dict(offers) if isinstance(offers, dict) else {}
+  if member_offer is not None:
+    offers[moc_path] = member_offer
+  else:
+    offers.pop(moc_path, None)
   omitted_by_moc = cursor.get("omitted")
   if not isinstance(omitted_by_moc, dict):
     omitted_by_moc = {}
@@ -1469,6 +1510,7 @@ def _record_consolidation_attempt(
     omitted_by_moc.pop(moc_path, None)
   _write_consolidation_cursor({
     **cursor, "schema": 1, "attempted": attempted, "omitted": omitted_by_moc,
+    "member_offers": offers,
     "reviewed": reviewed, "offered_leads": offered,
   })
 
@@ -1496,10 +1538,29 @@ def _mark_consolidated_through_publication(
   review_pending = dict(review_pending) if isinstance(review_pending, dict) else {}
   offered = cursor.get("offered_leads")
   offered = dict(offered) if isinstance(offered, dict) else {}
+  offers = cursor.get("member_offers")
+  offers = dict(offers) if isinstance(offers, dict) else {}
+  passes = cursor.get("member_passes")
+  passes = dict(passes) if isinstance(passes, dict) else {}
   members = _members_by_map(graph) if graph else {}
   records = _consolidation_log_records(min(progress.get(path, "") for path in moc_paths))
   now = datetime.now(UTC).isoformat()
   for path in moc_paths:
+    offer = offers.pop(path, None)
+    if isinstance(offer, dict) and offer.get("version") == 1:
+      previous = passes.get(path)
+      previous = previous if isinstance(previous, dict) and previous.get("version") == 1 else {}
+      acknowledged = ({} if offer.get("new_pass") else
+                      dict(previous.get("acknowledged") or {}))
+      versions = offer.get("versions") or {}
+      for member in offer.get("included") or []:
+        if member in versions:
+          acknowledged[member] = versions[member]
+      # Removed members no longer occupy the pass. New or changed bodies
+      # remain pending until their exact version is actually published.
+      acknowledged = {member: digest for member, digest in acknowledged.items()
+                      if member in members.get(path, [])}
+      passes[path] = {"version": 1, "acknowledged": acknowledged}
     ids = [Path(path).stem, *(Path(member).stem for member in members.get(path, []))]
     delivered = set(offered.pop(path, []))
     # Only the actual prompt window is acknowledged. Older log leads outside
@@ -1533,7 +1594,7 @@ def _mark_consolidated_through_publication(
   _write_consolidation_cursor({
     **cursor, "attempted": attempted, "reviewed": reviewed,
     "pending_input_leads": pending, "pending_review_leads": review_pending,
-    "offered_leads": offered,
+    "offered_leads": offered, "member_offers": offers, "member_passes": passes,
   })
 
 
@@ -1630,6 +1691,8 @@ def _consolidation_candidates(
   usage_seen = usage_seen if isinstance(usage_seen, dict) else {}
   omitted = cursor.get("omitted")
   omitted = omitted if isinstance(omitted, dict) else {}
+  passes = cursor.get("member_passes")
+  passes = passes if isinstance(passes, dict) else {}
   pending = cursor.get("pending_input_leads")
   pending = pending if isinstance(pending, dict) else {}
   maps = _map_members(staging)
@@ -1641,6 +1704,9 @@ def _consolidation_candidates(
   due: list[str] = []
   idle: list[str] = []
   for moc_path, members in maps.items():
+    member_pending = _member_pass_pending(
+      cursor, moc_path, _member_versions(staging, members),
+    )
     changed = fingerprints.get(moc_path) != _map_fingerprint(
       staging, moc_path, members,
     )
@@ -1659,7 +1725,8 @@ def _consolidation_candidates(
     elif (
       moc_path in flagged
       or flagged.intersection(members)
-      or omitted.get(moc_path)
+      or member_pending or (omitted.get(moc_path) and not
+                            isinstance(passes.get(moc_path), dict))
       or usage_seen.get(moc_path) != _usage_fingerprint([moc_path, *members], usage)
     ):
       idle.append(moc_path)
@@ -1810,13 +1877,15 @@ def _consolidation_item(
     and str(node.get("path") or "").startswith("notes/")
     and moc_id in (node.get("mocs") or [])
   )
-  # Preserve the waiting queue: alphabetizing it can starve later windows.
-  waiting_order = {
-    path: index for index, path in enumerate(_previously_omitted_members(moc_path))
-  }
+  cursor = _read_consolidation_cursor()
+  versions = _member_versions(staging, members)
+  pending = _member_pass_pending(cursor, moc_path, versions)
+  # Prioritize the unacknowledged pass; a failed publication never advances it.
+  waiting_order = {path: index for index, path in enumerate(pending)}
   members.sort(key=lambda path: (waiting_order.get(path, len(waiting_order)), path))
   note_contents: list[dict] = []
   omitted: list[str] = []
+  oversized: list[dict] = []
   total = 0
   for path in members:
     source = staging / path
@@ -1825,6 +1894,11 @@ def _consolidation_item(
     try:
       content = source.read_text(encoding="utf-8")
     except (OSError, UnicodeError):
+      continue
+    if len(content) > _MAX_RELATED_NOTE_CONTENT_CHARS:
+      oversized.append({"path": path, "body_chars": len(content),
+                        "limit_chars": _MAX_RELATED_NOTE_CONTENT_CHARS,
+                        "action": "shorten or split this note before its body can be reviewed"})
       continue
     # The whole neighborhood is the point of this item, so only the host
     # content ceiling bounds it, never the per-chat body count.
@@ -1838,7 +1912,6 @@ def _consolidation_item(
   except (OSError, UnicodeError):
     moc_text = ""
   member_ids = [Path(path).stem for path in members]
-  cursor = _read_consolidation_cursor()
   pending_input = cursor.get("pending_input_leads")
   pending_review = cursor.get("pending_review_leads")
   return {
@@ -1850,6 +1923,10 @@ def _consolidation_item(
     },
     "member_paths": [item["path"] for item in note_contents],
     "omitted_member_paths": omitted,
+    "oversized_member_bodies": oversized,
+    "member_offer": {"version": 1, "versions": versions,
+                     "new_pass": not bool(pending),
+                     "included": [item["path"] for item in note_contents]},
     "leads": list(dict.fromkeys([
       *((pending_input if isinstance(pending_input, dict) else {}).get(moc_path, [])),
       *((pending_review if isinstance(pending_review, dict) else {}).get(moc_path, [])),
@@ -2263,7 +2340,7 @@ def _proposal_envelope(
   if consolidation is not None:
     payload["consolidation"] = {
       key: value for key, value in consolidation.items()
-      if key != "note_contents"
+      if key not in ("note_contents", "member_offer")
     }
   included_chats = []
   handles = _source_handles(chats)
@@ -4213,6 +4290,7 @@ def _consolidate_batches(
         moc_path,
         omitted=(consolidation or {}).get("omitted_member_paths"),
         offered_leads=(consolidation or {}).get("leads"),
+        member_offer=(consolidation or {}).get("member_offer"),
       )
       if consolidation is None:
         continue

@@ -217,8 +217,12 @@ fact, an audit repair, a deletion), or a new follow-up from filing saved facts
 or judging lookups. A map review's own follow-ups never make neighboring maps
 due; they ride with the next review instead. The host fingerprints both the
 neighborhood and the usage evidence shown to the writer. One idle map rotates
-in, oldest first, only when usage counts cross a doubling threshold, omitted
-members remain, or writer-fixable maintenance is flagged. An attempted review
+in, oldest first, only when usage counts cross a doubling threshold, a versioned
+member pass remains, or writer-fixable maintenance is flagged. A selected member
+version is acknowledged only after successful publication; failed publication
+retries the same window. A body larger than the host ceiling is reported with
+its size and a shorten-or-split action, but does not keep triggering paid reviews
+until it changes. An attempted review
 remains due until its result is published. With no pending work, the night
 publishes without a writer call. Each item includes the selected members’ note
 bodies and usage records, plus bounded leads since the last successful review, so
