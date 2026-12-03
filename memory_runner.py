@@ -735,14 +735,16 @@ def _live_exposure(audit: dict, path: str) -> str:
   - `not_reached`: no opened map listed it.
   """
   live = audit.get("live") if isinstance(audit.get("live"), dict) else {}
-  if live.get("source") == "lexical_fallback" or live.get("stop_reason") == "selector_unavailable":
-    return "selector_unavailable"
   if live.get("method") == "search_pick":
     shortlisted = any(
       isinstance(item, dict) and item.get("path") == path
       for item in live.get("shortlisted") or []
     )
-    return "shortlisted_not_selected" if shortlisted else "not_shortlisted"
+    if not shortlisted:
+      return "not_shortlisted"
+    if live.get("source") == "lexical_fallback" or live.get("stop_reason") == "selector_unavailable":
+      return "selector_unavailable"
+    return "shortlisted_not_selected"
   if any(
     isinstance(item, dict) and item.get("path") == path
     for item in live.get("opened") or []
@@ -2546,6 +2548,7 @@ Complete all four nightly duties in one coherent pass:
    `selector_unavailable` means the model selector did not make a usable
    choice and lexical fallback selected instead: do not infer that the model
    saw and rejected a shortlisted note, and do not coach it from that miss.
+   A note absent from the shortlist is still a search miss even during fallback.
    For `search_pick` (current) a full-text
    search over every note's title, description and body shortlisted
    `live.shortlisted`, and the selector chose from their titles and
@@ -3670,7 +3673,7 @@ def _append_update_log(
     "consolidated_mocs": list(consolidated_mocs or []),
     # Leads written while filing saved facts or judging lookups; only these
     # make the maps they name due.
-    "input_leads": list(dict.fromkeys(input_leads or []))[:100],
+    "input_leads": list(dict.fromkeys(input_leads or [])),
     "map_review_leads": map_review_leads or {},
     "counts": {
       "nodes": len(graph.get("nodes") or []),

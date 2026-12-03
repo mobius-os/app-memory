@@ -452,7 +452,7 @@ def test_lexical_fallback_audit_does_not_claim_model_rejected_shortlisted_note(
     },
   }
   replay = {"read_id": "fallback-read", "selected": [
-    "notes/friend-jun-lives-in-alderport.md",
+    "notes/friend-jun-lives-in-alderport.md", "notes/other.md",
   ], "reason": "Relevant address"}
   audit = memory_runner._audit_reads("a" * 40, [trace], [replay])[0]
   compact = json.loads(memory_runner._proposal_data(graph, [], [audit]))["read_audits"][0]
@@ -460,6 +460,7 @@ def test_lexical_fallback_audit_does_not_claim_model_rejected_shortlisted_note(
   assert compact["live"]["stop_reason"] == "selector_unavailable"
   assert compact["deep"]["missed_exposure"] == {
     "notes/friend-jun-lives-in-alderport.md": "selector_unavailable",
+    "notes/other.md": "not_shortlisted",
   }
   prompt = memory_runner._proposal_prompt(graph, [], [audit])
   assert "do not infer that the model" in prompt

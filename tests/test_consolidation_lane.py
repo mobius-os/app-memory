@@ -276,6 +276,22 @@ def test_same_run_input_leads_over_one_prompt_window_are_not_acknowledged_early(
   assert memory_runner._consolidation_candidates(staging, {}) == []
 
 
+def test_published_input_leads_reach_an_unreviewed_map_beyond_one_hundred(state, tmp_path):
+  staging = tmp_path / "staging"
+  _shared_graph(staging)
+  _settle(staging, "people", "projects")
+  projects = [f"Review projects item {i}" for i in range(100)]
+  last = "Review people last"
+  graph = json.loads((staging / "graph.json").read_text())
+  memory_runner._append_update_log(
+    "night", None, {"commit": "a" * 40}, {}, [], [], graph, graph, None, None,
+    {}, {}, input_leads=[*projects, last],
+  )
+  assert "mocs/people.md" in memory_runner._consolidation_candidates(staging, {})
+  assert memory_runner._consolidation_item(staging, "mocs/people.md", {})["leads"] == [last]
+  assert memory_runner._consolidation_item(staging, "mocs/projects.md", {})["leads"] == projects[:20]
+
+
 def test_prior_log_input_overflow_survives_each_published_review(state, tmp_path):
   staging = tmp_path / "staging"
   _shared_graph(staging)

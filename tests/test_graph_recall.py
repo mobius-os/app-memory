@@ -114,6 +114,7 @@ def test_valid_empty_pick_is_not_padded(shortlisted):
 
 @pytest.mark.parametrize("reply", [
   "not json", '{"selected":"b"}', '{"finish":true}', None,
+  '{"selected":["unknown","notes/other.md"]}', '{"selected":[false,7]}',
 ])
 def test_invalid_pick_uses_lexical_choice_over_the_same_shortlist(shortlisted, reply):
   result = memory_search.lookup(

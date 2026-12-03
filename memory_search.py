@@ -243,7 +243,8 @@ def _parse_pick(raw: str | None, candidates: list[Candidate]) -> list[str] | Non
     node_id = value.strip().rsplit("/", 1)[-1].removesuffix(".md")
     if node_id in allowed and node_id not in ids:
       ids.append(node_id)
-  return ids
+  # An explicit empty list is a decision; a list with no usable ID is not.
+  return ids if ids or not chosen else None
 
 
 def _lexical_pick(question: str, candidates: list[Candidate]) -> list[str]:

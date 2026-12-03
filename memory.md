@@ -319,9 +319,10 @@ labels each missed note `shortlisted_not_selected` (shown but not picked) or
 not match the request, or it ranked below the shortlist's boundary); traces
 recorded before the search pick have no method and keep the walk's labels.
 When `live.source` is `lexical_fallback` and the stop reason is
-`selector_unavailable`, a miss is classified as selector unavailable, not as
-evidence that a model saw and rejected a shortlisted note.
-The label does not say which of the two applies. The writer checks, by
+`selector_unavailable`, a shortlisted miss is not evidence that the model
+rejected the note. A note absent from the shortlist remains `not_shortlisted`,
+regardless of selector availability.
+For a shortlist miss the label does not distinguish a vocabulary gap from a low rank. The writer checks, by
 comparing the request's words against the note's title, description, cues
 and body, before rewriting a description: only a vocabulary gap is repaired
 by adding the words requests use, while a note that matched but ranked below
