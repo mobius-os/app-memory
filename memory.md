@@ -213,15 +213,15 @@ provisional evidence once per read. Every log
 reader skips a torn or undecodable line instead of failing the run.
 Consolidation takes only maps with something new to act on: the map or a note
 filed under it changed since the writer last consolidated it (a filed saved
-fact, an audit repair, a deletion). A follow-up never makes a map due by
-itself; it waits for that map's next consolidation, because neighbouring maps'
-follow-ups otherwise re-trigger each other nightly with nothing new. The host
-fingerprints each neighborhood as the writer leaves it. One idle map still rotates in each night,
-oldest first, so usage evidence reaches every neighborhood. When the lanes run
-dry the night ends early. Each item hands the writer the complete bodies of
-every note in that map, the open leads that name them, and each member's usage
-record, so merging, superseding, and retiring are always possible for that
-neighborhood. Each proposal is
+fact, an audit repair, a deletion), or a new follow-up from filing saved facts
+or judging lookups. A map review's own follow-ups never make neighboring maps
+due; they ride with the next review instead. The host fingerprints both the
+neighborhood and the usage evidence shown to the writer. One idle map rotates
+in, oldest first, only when usage counts cross a doubling threshold, omitted
+members remain, or writer-fixable maintenance is flagged. With no pending work,
+the night publishes without a model call. Each item includes every member body,
+all open leads since its last successful review, and member usage records, so
+merging, superseding, and retiring remain possible. Each proposal is
 transactional: if it would demote a specifically routed node into Unfiled,
 only that proposal is rolled back and its source remains queued. A rejected
 item is deferred to a later night; the lane continues, and stops for the night
@@ -360,8 +360,9 @@ the generated Unfiled MOC.
 
 Finish by rebuilding `graph.json`, fixing every publish-blocking error,
 committing the complete graph, advancing `.ready`, and appending a compact JSONL update
-record. Per-chat Summary/Digest notes remain base-platform continuity and are
-not managed by this app. Memory stores compact metadata only for chats cited by durable notes.
+record of the writer's work; a night without writer work leaves that log, and
+the follow-ups it holds, untouched. Per-chat Summary/Digest notes remain
+base-platform continuity and are not managed by this app. Memory stores compact metadata only for chats cited by durable notes.
 
 Memory owns the review of its own writer: the nightly self-reviews, recall
 audits, and consolidation leads are its evidence and its loop. Reflection reads
