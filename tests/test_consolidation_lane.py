@@ -415,10 +415,12 @@ def test_rotation_still_serves_waiting_members_and_owed_maintenance(state, tmp_p
   memory_runner._record_consolidation_attempt(
     "mocs/projects.md", omitted=["notes/c.md"],
   )
+  memory_runner._mark_consolidated_through_publication(["mocs/projects.md"])
   assert memory_runner._consolidation_candidates(staging, {}) == [
     "mocs/projects.md",
   ]
   memory_runner._record_consolidation_attempt("mocs/projects.md")
+  memory_runner._mark_consolidated_through_publication(["mocs/projects.md"])
   assert memory_runner._consolidation_candidates(staging, {}) == []
 
   # A fixable flag on a note in no map cannot be cleared by any item.

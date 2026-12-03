@@ -1575,9 +1575,11 @@ def _consolidation_candidates(
       [Path(moc_path).stem, *(Path(path).stem for path in members)],
       since=progress.get(moc_path, ""),
       new_input_only=True,
-      reach_back=progress.get(moc_path, ""),
     ))
-    if changed or led:
+    # A proposal accepted in staging can still fail to publish. Neither its
+    # fingerprint nor its attempt timestamp proves the review landed.
+    unpublished = attempted.get(moc_path, "") != progress.get(moc_path, "")
+    if changed or led or unpublished:
       due.append(moc_path)
     elif (
       moc_path in flagged
@@ -1625,14 +1627,13 @@ def _lead_texts(followups: object, self_reviews: object) -> list[str]:
 
 def _consolidation_leads(
   ids: list[str], since: str = "", *, new_input_only: bool = False,
-  reach_back: str = "",
 ) -> list[str]:
   """Return Memory's own recent follow-ups and experiments naming these nodes.
 
   `since` keeps only leads written after that time, so a lead the writer has
   already seen is not handed back again. `new_input_only` excludes leads
   written by map review itself when deciding what is due. Every log since
-  `reach_back` is read so a deferred map does not lose its leads.
+  the last successful review is read so a deferred map does not lose its leads.
 
   The writer records what it could not finish or wanted to test. Feeding those
   leads back into the neighborhood they concern closes that loop inside Memory;
@@ -1646,10 +1647,10 @@ def _consolidation_leads(
   except OSError:
     return []
   recent = files[-3:]
-  if reach_back:
+  if since:
     files = [
       path for path in files
-      if path in recent or path.stem >= reach_back[:10]
+      if path in recent or path.stem >= since[:10]
     ]
   leads: list[str] = []
   for path in reversed(files):
@@ -1664,9 +1665,12 @@ def _consolidation_leads(
           record.get("followups"), record.get("writer_self_reviews"),
         )
       for text in texts:
-        if any(needle in text for needle in needles) and text not in leads:
-          leads.append(text[:600])
-  return leads[:_MAX_CONSOLIDATION_LEADS]
+        snippet = text[:600]
+        if snippet not in leads and any(needle in text for needle in needles):
+          leads.append(snippet)
+          if new_input_only or len(leads) >= _MAX_CONSOLIDATION_LEADS:
+            return leads
+  return leads
 
 
 def _consolidation_item(
@@ -1740,7 +1744,6 @@ def _consolidation_item(
     "leads": _consolidation_leads(
       [moc_id, *member_ids],
       since=_review_progress().get(moc_path, ""),
-      reach_back=_review_progress().get(moc_path, ""),
     ),
     "member_usage": {
       item["path"]: usage.get(item["path"], {"needed": 0, "overreach": 0})

@@ -218,9 +218,10 @@ or judging lookups. A map review's own follow-ups never make neighboring maps
 due; they ride with the next review instead. The host fingerprints both the
 neighborhood and the usage evidence shown to the writer. One idle map rotates
 in, oldest first, only when usage counts cross a doubling threshold, omitted
-members remain, or writer-fixable maintenance is flagged. With no pending work,
-the night publishes without a model call. Each item includes every member body,
-all open leads since its last successful review, and member usage records, so
+members remain, or writer-fixable maintenance is flagged. An attempted review
+remains due until its result is published. With no pending work, the night
+publishes without a writer call. Each item includes the selected members’ note
+bodies and usage records, plus bounded leads since the last successful review, so
 merging, superseding, and retiring remain possible. Each proposal is
 transactional: if it would demote a specifically routed node into Unfiled,
 only that proposal is rolled back and its source remains queued. A rejected

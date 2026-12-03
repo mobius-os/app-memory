@@ -2793,6 +2793,8 @@ def test_changed_and_input_led_maps_are_due_plus_one_with_new_usage_evidence(
     memory_runner._record_consolidation_attempt(f"mocs/{m}.md")
     memory_runner._record_consolidation_fingerprint(staging, f"mocs/{m}.md", usage)
 
+  memory_runner._mark_consolidated_through_publication([f"mocs/{m}.md" for m in maps])
+
   # Quiet night: nothing changed and no lookup added evidence, so no writer.
   assert memory_runner._consolidation_candidates(staging, usage) == []
 

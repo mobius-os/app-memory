@@ -170,6 +170,35 @@ def _standing_writer(
 
 
 class MemoryRunnerTests(unittest.TestCase):
+  def test_usage_only_review_retries_until_its_publication_succeeds(self):
+    with tempfile.TemporaryDirectory() as raw:
+      _, runner = _load(Path(raw))
+      seed = Path(raw) / "seed"
+      _shared_seed(seed)
+      runner.SEED_DIR = seed
+      runner._app_id = lambda: 7
+      runner._app_active = lambda _: True
+      runner._collect_capture_intake = lambda: runner.CaptureIntake([])
+      calls = []
+      runner._proposal = _standing_writer(runner, calls)
+      usage = {}
+      runner.note_usage_evidence = lambda: usage
+      self.assertEqual(asyncio.run(runner.run()), 0)
+      calls.clear()
+
+      moc = "mocs/about-the-user.md"
+      usage[moc] = {"needed": 1}
+      with mock.patch.object(runner, "publish", side_effect=OSError("interrupted")):
+        self.assertNotEqual(asyncio.run(runner.run()), 0)
+      self.assertEqual(calls, [moc])
+      calls.clear()
+
+      self.assertEqual(asyncio.run(runner.run()), 0)
+      self.assertEqual(calls, [moc], "an unpublished review is still due")
+      calls.clear()
+      self.assertEqual(asyncio.run(runner.run()), 0)
+      self.assertEqual(calls, [], "published evidence should now be quiet")
+
   def test_a_quiet_night_publishes_without_a_writer_and_keeps_its_leads(self):
     with tempfile.TemporaryDirectory() as raw:
       store, runner = _load(Path(raw))

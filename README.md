@@ -28,7 +28,7 @@ Möbius will fetch the manifest, show you the requested permissions and schedule
 
 Memory reads `.ready` from shared storage, then reads `graph.json` and individual notes from that exact Git commit through Möbius’s confined shared-Git endpoint. The visible app is a read-only viewer; its scheduled job defaults to 05:30 and can be rescheduled from Memory’s Maintenance settings.
 
-On first install, the job publishes a complete deterministic seed graph before it starts the background-agent review. It then tries Möbius’s configured Background agents in order, files the facts agents saved with the `remember` tool, rebuilds `graph.json`, commits changed files, and appends a record of the writer's work under `shared/memory/app-state/update-log/`. The agents use confined text-only Claude and Codex adapters. A night without writer work appends no record; its commit carries only the rebuilt `graph.json`.
+On first install, the job publishes a complete deterministic seed graph before it starts the background-agent review. It then tries Möbius’s configured Background agents in order, files the facts agents saved with the `remember` tool, rebuilds `graph.json`, commits changed files, and appends a record of the writer's work under `shared/memory/app-state/update-log/`. The agents use confined text-only Claude and Codex adapters. A night without writer work appends no writer record. Deterministic maintenance, including the graph rebuild, can still create a commit.
 
 The latest operational outcome is written atomically to `app-state/run-status.json`, with append-only history under `app-state/run-log/`. If no provider is usable, the run reports a degraded outcome and leaves the initial seed readable without proposed agent changes.
 
