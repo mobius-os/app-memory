@@ -880,7 +880,7 @@ def test_later_audit_item_sees_staged_coaching_without_publishing(monkeypatch, t
   graph = {"nodes": [], "edges": [], "problems": []}
   seen = []
   writes = []
-  monkeypatch.setattr(memory_runner, "_consolidation_candidates", lambda _path: [])
+  monkeypatch.setattr(memory_runner, "_consolidation_candidates", lambda *_args: [])
   monkeypatch.setattr(memory_runner, "write_recall_guidance", writes.append)
   monkeypatch.setattr(memory_runner, "load_recall_guidance", lambda: {
     "instruction": "Old lesson", "evidence_read_ids": ["old"],
@@ -985,7 +985,7 @@ def test_failed_publication_does_not_apply_coaching_or_settle_review(monkeypatch
   monkeypatch.setattr(memory_runner, "refresh_profile", lambda **_kwargs: {})
   monkeypatch.setattr(memory_runner, "consume_captures", lambda *_a: None)
   monkeypatch.setattr(memory_runner, "_append_update_log", lambda *_a, **_k: None)
-  monkeypatch.setattr(memory_runner, "_mark_consolidated_through_publication", lambda *_a: None)
+  monkeypatch.setattr(memory_runner, "_mark_consolidated_through_publication", lambda *_a, **_kw: None)
   assert asyncio.run(memory_runner.run()) == 0
   assert len(recorded) == 1
   final_verdicts = recorded[0][2]["read_audits"]
@@ -1059,7 +1059,7 @@ def test_failed_audits_are_retained_without_starving_unattempted_reads(
                        "overselected_nodes": [], "reason": "fact existed"}],
     }, "codex", "test", [])
   monkeypatch.setattr(memory_runner, "_proposal", propose)
-  monkeypatch.setattr(memory_runner, "_consolidation_candidates", lambda _path: [])
+  monkeypatch.setattr(memory_runner, "_consolidation_candidates", lambda *_args: [])
   monkeypatch.setattr(memory_runner, "_apply_validated_proposal",
                       lambda _path, value, **_kwargs: (value, [], [], graph))
   monkeypatch.setattr(memory_runner, "_pending_read_traces",
@@ -1091,7 +1091,7 @@ def test_failed_audits_are_retained_without_starving_unattempted_reads(
   monkeypatch.setattr(memory_runner, "refresh_profile", lambda **_kwargs: {})
   monkeypatch.setattr(memory_runner, "consume_captures", lambda *_a: None)
   monkeypatch.setattr(memory_runner, "_append_update_log", lambda *_a, **_k: None)
-  monkeypatch.setattr(memory_runner, "_mark_consolidated_through_publication", lambda *_a: None)
+  monkeypatch.setattr(memory_runner, "_mark_consolidated_through_publication", lambda *_a, **_kw: None)
 
   calls.append([])
   assert asyncio.run(memory_runner.run()) == 0
@@ -1169,7 +1169,7 @@ def test_backlog_keeps_queued_legacy_reads_but_not_legacy_or_exhausted_failures(
 
 
 def test_failure_detail_is_kept_for_the_next_writer(monkeypatch, tmp_path):
-  monkeypatch.setattr(memory_runner, "_consolidation_candidates", lambda _path: [])
+  monkeypatch.setattr(memory_runner, "_consolidation_candidates", lambda _path, _usage=None: [])
   monkeypatch.setattr(memory_runner, "_proposal", lambda *_a, **_k: memory_runner.ProposalOutcome(
     "degraded", None, None, None,
     [{"provider": "codex", "failure_code": "invalid_output", "failure_detail": "unclosed brace"}],
@@ -1196,7 +1196,7 @@ def test_failure_detail_is_kept_for_the_next_writer(monkeypatch, tmp_path):
 ])
 def test_audits_no_model_ran_on_stay_queued(monkeypatch, tmp_path, attempts):
   graph = {"nodes": [], "edges": [], "problems": []}
-  monkeypatch.setattr(memory_runner, "_consolidation_candidates", lambda _path: [])
+  monkeypatch.setattr(memory_runner, "_consolidation_candidates", lambda *_args: [])
   monkeypatch.setattr(memory_runner, "_proposal", lambda *_a, **_k: (
     memory_runner.ProposalOutcome("degraded", None, None, None, list(attempts))
   ))
@@ -1210,7 +1210,7 @@ def test_audits_no_model_ran_on_stay_queued(monkeypatch, tmp_path, attempts):
 
 def test_attempted_failures_are_reported_for_durable_retry_evidence(monkeypatch, tmp_path):
   graph = {"nodes": [], "edges": [], "problems": []}
-  monkeypatch.setattr(memory_runner, "_consolidation_candidates", lambda _path: [])
+  monkeypatch.setattr(memory_runner, "_consolidation_candidates", lambda *_args: [])
   failures = {
     "unparseable": [{"provider": "codex", "failure_code": "invalid_output"}],
     "crashed": [{"provider": "codex", "failure_code": "process_exit_1"},
@@ -1579,30 +1579,26 @@ def test_provider_summary_keeps_failures_skips_and_successes_from_all_batches():
 
 
 def test_model_work_receipt_aggregates_batches_without_inventing_missing_cost():
-  outcomes = [
-    memory_runner.ProposalOutcome(
-      "ok", {}, "claude", "opus", [{
-        "provider": "claude", "model": "opus", "outcome": "accepted",
-        "usage_receipt": {
-          "input_chars": 1000, "output_chars": 200,
-          "usage": {"input_tokens": 300, "output_tokens": 40},
-          "cost_usd": 0.8,
-        },
-      }],
-    ),
-    memory_runner.ProposalOutcome(
-      "ok", {}, "codex", "gpt", [{
-        "provider": "codex", "model": "gpt", "outcome": "accepted",
-        "usage_receipt": {
-          "input_chars": 900, "output_chars": 150,
-          "usage": {"input_tokens": 250, "output_tokens": 30},
-          "cost_usd": None,
-        },
-      }],
-    ),
+  calls = [
+    {"batch": 1, "item_outcome": "accepted", "attempt": {
+      "provider": "claude", "model": "opus", "outcome": "accepted",
+      "usage_receipt": {
+        "input_chars": 1000, "output_chars": 200,
+        "usage": {"input_tokens": 300, "output_tokens": 40},
+        "cost_usd": 0.8,
+      },
+    }},
+    {"batch": 2, "item_outcome": "accepted", "attempt": {
+      "provider": "codex", "model": "gpt", "outcome": "accepted",
+      "usage_receipt": {
+        "input_chars": 900, "output_chars": 150,
+        "usage": {"input_tokens": 250, "output_tokens": 30},
+        "cost_usd": None,
+      },
+    }},
   ]
 
-  receipt = memory_runner._model_work_receipt(outcomes)
+  receipt = memory_runner._model_work_receipt(calls)
 
   assert receipt["attempt_count"] == 2
   assert receipt["usage_reported_attempts"] == 2
@@ -2298,7 +2294,13 @@ def test_recall_stats_split_route_miss_overreach_and_graph_scale(monkeypatch, tm
   assert stats["no_memory_rate"] == 0.0
   assert stats["model_to_host_selection_override_rate"] == 0.0
   assert stats["graph_nodes"] == 3
-  assert stats["retrieval"] == "progressive_rooted_navigation"
+  # The current method is named; this legacy walk audit is counted as a walk.
+  assert stats["retrieval"] == "search_pick"
+  assert stats["by_method"] == {"walk": {
+    "reads_judged": 1, "misses": 1, "overreaches": 1, "route_misses": 1,
+    "continuation_misses": 0, "selection_misses": 0,
+    "selector_unavailable_misses": 0,
+  }}
   assert stats["usefulness_counts"] == {
     "helpful": 0, "mixed": 1, "unused": 0, "harmful": 0, "unknown": 0,
   }
@@ -2761,7 +2763,7 @@ def test_killed_run_resumes_replays_from_cache_for_the_same_commit(
   assert [item["read_id"] for item in fresh] == ["0"]
 
 
-def test_only_changed_or_led_maps_are_due_plus_one_in_rotation(
+def test_changed_and_input_led_maps_are_due_plus_one_with_new_usage_evidence(
   monkeypatch, tmp_path,
 ):
   state = tmp_path / "state"
@@ -2780,25 +2782,39 @@ def test_only_changed_or_led_maps_are_due_plus_one_in_rotation(
     nodes.append({"id": f"{m}-fact", "path": f"notes/{m}-fact.md", "mocs": [m]})
   (staging / "graph.json").write_text(json.dumps({"nodes": nodes}))
 
+  usage = {
+    f"notes/{m}-fact.md": {"needed": 0, "overreach": 0, "lookups_since_created": 0}
+    for m in maps
+  }
   # First night: nothing has been fingerprinted, so every map is due.
-  assert memory_runner._consolidation_candidates(staging) == [
+  assert memory_runner._consolidation_candidates(staging, usage) == [
     "mocs/a.md", "mocs/b.md", "mocs/c.md", "mocs/d.md",
   ]
   for m in maps:
     memory_runner._record_consolidation_attempt(f"mocs/{m}.md")
-    memory_runner._record_consolidation_fingerprint(staging, f"mocs/{m}.md")
+    memory_runner._record_consolidation_fingerprint(staging, f"mocs/{m}.md", usage)
 
-  # Quiet night: only the one oldest map rotates in.
-  assert memory_runner._consolidation_candidates(staging) == ["mocs/a.md"]
+  memory_runner._mark_consolidated_through_publication([f"mocs/{m}.md" for m in maps])
 
-  # A saved fact edits b's note; a new follow-up names c's note.
+  # Quiet night: nothing changed and no lookup added evidence, so no writer.
+  assert memory_runner._consolidation_candidates(staging, usage) == []
+
+  # A lookup since then is new usage evidence: the oldest map rotates in.
+  looked_up = {
+    path: {**entry, "lookups_since_created": 1} for path, entry in usage.items()
+  }
+  assert memory_runner._consolidation_candidates(staging, looked_up) == [
+    "mocs/a.md",
+  ]
+
+  # A saved fact edits b's note; a neighbour's follow-up names c's note.
   (staging / "notes/b-fact.md").write_text("fact, corrected\n")
   monkeypatch.setattr(
     memory_runner, "_consolidation_leads",
-    lambda ids, since="": ["check c-fact"] if "c-fact" in ids else [],
+    lambda ids, since="", **_kw: ["check c-fact"] if "c-fact" in ids else [],
   )
 
-  assert memory_runner._consolidation_candidates(staging) == [
+  assert memory_runner._consolidation_candidates(staging, looked_up) == [
     "mocs/b.md", "mocs/c.md", "mocs/a.md",
   ]
 
@@ -2869,3 +2885,64 @@ def test_expired_window_does_not_load_backlog_bodies(monkeypatch, tmp_path):
   memory_runner._consolidate_batches(57, tmp_path, {"nodes": []}, [], [{
     "read_id": "pending", "deep": {"revision": "old", "missed": ["notes/fact.md"]},
   }], memory_runner.ProviderPool([]), deadline=0)
+
+
+def test_a_maps_followups_survive_until_rotation_reaches_it(monkeypatch, tmp_path):
+  # A map can wait many nights for its turn; a follow-up written right after
+  # its last visit must still reach it, however many logs came since.
+  state = tmp_path / "state"
+  (state / "update-log").mkdir(parents=True)
+  monkeypatch.setattr(memory_runner, "STATE", state)
+  monkeypatch.setattr(memory_runner, "_CONSOLIDATION_CURSOR", state / "c.json")
+  memory_runner._record_consolidation_attempt("mocs/a.md")
+  since = memory_runner._load_consolidation_cursor()["mocs/a.md"]
+  day = since[:10]
+  for n, name in enumerate([day, "2999-01-01", "2999-01-02", "2999-01-03"]):
+    (state / "update-log" / f"{name}.jsonl").write_text(json.dumps({
+      "timestamp": f"{name}T23:59:59+00:00",
+      "followups": ["Revisit a-fact wording"] if n == 0 else ["unrelated"],
+    }) + "\n")
+  assert memory_runner._consolidation_leads(["a-fact"], since=since) == [
+    "Revisit a-fact wording",
+  ]
+
+
+def test_recall_stats_separate_legacy_walk_audits_from_search_pick_audits(
+  monkeypatch, tmp_path,
+):
+  state = tmp_path / "app-state"
+  monkeypatch.setattr(memory_runner, "STATE", state)
+  monkeypatch.setattr(memory_runner, "_RECALL_STATS", state / "recall-stats.json")
+
+  def audit(read_id: str, live: dict) -> dict:
+    return {
+      "read_id": read_id, "at": "2026-11-28T01:00:00+00:00", "question": "Q?",
+      "live": {"selected": [], **live}, "deep": {"selected": ["notes/x.md"]},
+    }
+
+  audits = [
+    audit("walk-read", {
+      "opened": [], "frontier_at_stop": [{"from": "m", "nodes": [{"path": "notes/x.md"}]}],
+    }),
+    audit("search-read", {"method": "search_pick", "shortlisted": [{"path": "notes/x.md"}]}),
+  ]
+  proposal = {"read_audits": [
+    {"read_id": read_id, "outcome": "miss", "overreach": False,
+     "missed_nodes": ["notes/x.md"], "overselected_nodes": [], "reason": "r"}
+    for read_id in ("walk-read", "search-read")
+  ]}
+
+  memory_runner._record_recall_audits("run-1", audits, proposal, {"nodes": [], "edges": []})
+
+  stats = json.loads((state / "recall-stats.json").read_text())
+  assert stats["retrieval"] == "search_pick"
+  assert stats["misses"] == 2
+  assert stats["by_method"]["walk"]["continuation_misses"] == 1
+  assert stats["by_method"]["search_pick"] == {
+    "reads_judged": 1, "misses": 1, "overreaches": 0, "route_misses": 0,
+    "continuation_misses": 0, "selection_misses": 1,
+    "selector_unavailable_misses": 0,
+  }
+  assert {row["read_id"]: row["live_method"] for row in stats["recent"]} == {
+    "walk-read": "walk", "search-read": "search_pick",
+  }

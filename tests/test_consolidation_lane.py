@@ -115,9 +115,563 @@ def test_candidates_rotate_least_recently_consolidated_first(state, tmp_path):
   memory_runner._record_consolidation_attempt("mocs/people.md")
   memory_runner._record_consolidation_attempt("mocs/projects.md")
 
-  assert memory_runner._consolidation_candidates(staging) == [
+  assert memory_runner._consolidation_candidates(staging, {}) == [
     "mocs/tools.md", "mocs/people.md", "mocs/projects.md",
   ]
+
+
+def _shared_graph(staging: Path) -> None:
+  """Two maps that share one note, as a fact filed under two questions is."""
+  graph = _graph(staging, {"people": ["shared-fact", "b"], "projects": ["c"]})
+  (staging / "mocs" / "projects.md").write_text(
+    "# projects\n\n- [[c]] — cue\n- [[shared-fact]] — cue\n", encoding="utf-8",
+  )
+  for node in graph["nodes"]:
+    if node["id"] == "shared-fact":
+      node["mocs"] = ["people", "projects"]
+  (staging / "graph.json").write_text(json.dumps(graph), encoding="utf-8")
+
+
+def _settle(staging: Path, *mocs: str, usage: dict | None = None) -> None:
+  """Record maps as the writer left them after an accepted consolidation."""
+  for moc in mocs:
+    path = f"mocs/{moc}.md"
+    memory_runner._record_consolidation_attempt(
+      path, offered_leads=memory_runner._consolidation_item(staging, path, {})["leads"],
+    )
+    memory_runner._record_consolidation_fingerprint(
+      staging, f"mocs/{moc}.md", usage or {},
+    )
+  memory_runner._mark_consolidated_through_publication(
+    [f"mocs/{moc}.md" for moc in mocs],
+    graph=json.loads((staging / "graph.json").read_text()),
+  )
+
+
+def _reviewed_long_ago(moc: str) -> None:
+  """Backdate a map's last successful review, as after many busy nights."""
+  cursor = json.loads(memory_runner._CONSOLIDATION_CURSOR.read_text())
+  for key in ("attempted", "reviewed"):
+    cursor[key][f"mocs/{moc}.md"] = "2026-09-30T04:30:00+00:00"
+  memory_runner._CONSOLIDATION_CURSOR.write_text(json.dumps(cursor))
+
+
+def _publish_followups(
+  state: Path, followups: list[str], *, consolidated: list[str],
+  day: str = "2026-10-30", **fields,
+) -> None:
+  """Append one writer update record and close it as publication does."""
+  from datetime import UTC, datetime
+
+  log = state / "update-log"
+  log.mkdir(exist_ok=True)
+  record = {
+    "timestamp": datetime.now(UTC).isoformat(),
+    "followups": followups,
+    "consolidated_mocs": [f"mocs/{moc}.md" for moc in consolidated],
+    **fields,
+  }
+  with (log / f"{day}.jsonl").open("a", encoding="utf-8") as handle:
+    handle.write(json.dumps(record) + "\n")
+  memory_runner._mark_consolidated_through_publication(
+    [f"mocs/{moc}.md" for moc in consolidated],
+  )
+
+
+def test_a_review_that_found_nothing_new_cannot_wake_its_neighbors(state, tmp_path):
+  staging = tmp_path / "staging"
+  _shared_graph(staging)
+  _settle(staging, "people", "projects")
+
+  # A night re-reads `people` alone, changes nothing and restates a standing
+  # note about the fact it shares with `projects`.
+  _publish_followups(
+    state, ["STANDING (people): keep shared-fact apart from b."],
+    consolidated=["people"], input_leads=[],
+  )
+
+  assert memory_runner._consolidation_candidates(staging, {}) == []
+  # The lead is not lost: `projects` still receives it when next consolidated.
+  item = memory_runner._consolidation_item(staging, "mocs/projects.md", {})
+  assert item["leads"] == ["STANDING (people): keep shared-fact apart from b."]
+
+
+LEAD = "Filed a saved fact; check shared-fact's cue in projects."
+
+
+@pytest.mark.parametrize("fields", [
+  {"input_leads": [LEAD]},  # written while filing a fact or judging a lookup
+  {},  # an update record written before input leads were kept
+])
+def test_followups_written_while_acting_on_new_input_wake_the_maps_they_name(
+  state, tmp_path, fields,
+):
+  staging = tmp_path / "staging"
+  _shared_graph(staging)
+  _settle(staging, "people", "projects")
+
+  _publish_followups(state, [LEAD], consolidated=["people"], **fields)
+
+  assert memory_runner._consolidation_candidates(staging, {}) == [
+    "mocs/projects.md",
+  ]
+
+
+def test_a_map_review_on_a_night_that_filed_facts_cannot_wake_neighbors(
+  state, tmp_path,
+):
+  staging = tmp_path / "staging"
+  _shared_graph(staging)
+  _settle(staging, "people", "projects")
+
+  # The same night filed a fact (its own lead names nothing here) and
+  # re-read `people`, restating a standing note about the shared fact.
+  _publish_followups(
+    state, ["Filed under people.", "STANDING (people): keep shared-fact."],
+    consolidated=["people"], input_leads=["Filed under people."],
+  )
+
+  assert memory_runner._consolidation_candidates(staging, {}) == []
+
+
+def test_same_run_input_lead_reaches_already_reviewed_map_once(state, tmp_path):
+  staging = tmp_path / "staging"
+  _shared_graph(staging)
+  _settle(staging, "people", "projects")
+  lead = "Revisit b"
+  _publish_followups(
+    state, [lead], consolidated=["people"], input_leads=[lead],
+  )
+  # Publication, unlike the review item, knows the run's input leads.
+  memory_runner._mark_consolidated_through_publication(
+    ["mocs/people.md"], input_leads=[lead], graph=json.loads((staging / "graph.json").read_text()),
+  )
+  assert memory_runner._consolidation_candidates(staging, {}) == ["mocs/people.md"]
+  assert memory_runner._consolidation_item(staging, "mocs/people.md", {})["leads"] == [lead]
+  # A failed review or unpublished retry must leave the lead pending.
+  memory_runner._record_consolidation_attempt("mocs/people.md")
+  assert memory_runner._consolidation_candidates(staging, {}) == ["mocs/people.md"]
+  assert memory_runner._consolidation_item(staging, "mocs/people.md", {})["leads"] == [lead]
+  _settle(staging, "people")
+  assert memory_runner._consolidation_candidates(staging, {}) == []
+  assert lead not in memory_runner._consolidation_item(staging, "mocs/people.md", {})["leads"]
+
+
+def test_same_run_input_leads_over_one_prompt_window_are_not_acknowledged_early(
+  state, tmp_path, monkeypatch,
+):
+  staging = tmp_path / "staging"
+  _shared_graph(staging)
+  _settle(staging, "people", "projects")
+  monkeypatch.setattr(memory_runner, "_MAX_CONSOLIDATION_LEADS", 1)
+  path = "mocs/people.md"
+  leads = ["First revisit b", "Then revisit b"]
+  memory_runner._mark_consolidated_through_publication(
+    [path], input_leads=leads, graph=json.loads((staging / "graph.json").read_text()),
+  )
+  for lead in leads:
+    assert memory_runner._consolidation_candidates(staging, {}) == [path]
+    assert memory_runner._consolidation_item(staging, path, {})["leads"] == [lead]
+    _settle(staging, "people")
+  assert memory_runner._consolidation_candidates(staging, {}) == []
+
+
+def test_published_input_leads_reach_an_unreviewed_map_beyond_one_hundred(state, tmp_path):
+  staging = tmp_path / "staging"
+  _shared_graph(staging)
+  _settle(staging, "people", "projects")
+  projects = [f"Review projects item {i}" for i in range(100)]
+  last = "Review people last"
+  graph = json.loads((staging / "graph.json").read_text())
+  memory_runner._append_update_log(
+    "night", None, {"commit": "a" * 40}, {}, [], [], graph, graph, None, None,
+    {}, {}, owner_maintenance=[], input_leads=[*projects, last],
+  )
+  assert "mocs/people.md" in memory_runner._consolidation_candidates(staging, {})
+  assert memory_runner._consolidation_item(staging, "mocs/people.md", {})["leads"] == [last]
+  assert memory_runner._consolidation_item(staging, "mocs/projects.md", {})["leads"] == projects[:20]
+
+
+def test_prior_log_input_overflow_survives_each_published_review(state, tmp_path):
+  staging = tmp_path / "staging"
+  _shared_graph(staging)
+  _settle(staging, "people", "projects")
+  path = "mocs/people.md"
+  leads = [f"Input {number} revisit b" for number in range(21)]
+  _publish_followups(state, leads, consolidated=[], input_leads=leads)
+
+  for start in (0, 20):
+    offered = memory_runner._consolidation_item(staging, path, {})["leads"]
+    assert offered == leads[start:start + 20]
+    assert memory_runner._consolidation_candidates(staging, {}) == [path]
+    memory_runner._record_consolidation_attempt(path, offered_leads=offered)
+    memory_runner._mark_consolidated_through_publication(
+      [path], graph=json.loads((staging / "graph.json").read_text()),
+    )
+  assert memory_runner._consolidation_candidates(staging, {}) == []
+  assert memory_runner._consolidation_item(staging, path, {})["leads"] == []
+
+
+def test_mixed_pending_and_prior_log_leads_dedup_without_waking_standing_neighbors(
+  state, tmp_path, monkeypatch,
+):
+  staging = tmp_path / "staging"
+  _shared_graph(staging)
+  _settle(staging, "people", "projects")
+  path = "mocs/people.md"
+  monkeypatch.setattr(memory_runner, "_MAX_CONSOLIDATION_LEADS", 2)
+  cursor = memory_runner._read_consolidation_cursor()
+  cursor["pending_input_leads"] = {path: ["Pending revisit b"]}
+  memory_runner._write_consolidation_cursor(cursor)
+  log = state / "update-log"
+  log.mkdir()
+  (log / "2026-12-03.jsonl").write_text(json.dumps({
+    "timestamp": "2026-12-03T00:00:00+00:00",
+    "input_leads": ["Pending revisit b", "Log revisit b", "Last revisit b"],
+    "followups": ["Pending revisit b", "Log revisit b", "Last revisit b",
+                  "STANDING (projects): c stays separate"],
+  }) + "\n")
+  _reviewed_long_ago("people")
+  _reviewed_long_ago("projects")
+
+  for expected in (["Pending revisit b", "Log revisit b"], ["Last revisit b"]):
+    item = memory_runner._consolidation_item(staging, path, {})
+    assert item["leads"] == expected
+    memory_runner._record_consolidation_attempt(path, offered_leads=item["leads"])
+    memory_runner._mark_consolidated_through_publication(
+      [path], graph=json.loads((staging / "graph.json").read_text()),
+    )
+  assert memory_runner._consolidation_candidates(staging, {}) == []
+  assert "STANDING (projects): c stays separate" in memory_runner._consolidation_item(staging, "mocs/projects.md", {})["leads"]
+
+
+def test_legacy_log_without_timestamp_settles_after_publication(state, tmp_path):
+  staging = tmp_path / "staging"
+  _shared_graph(staging)
+  _settle(staging, "people", "projects")
+  _reviewed_long_ago("people")
+  log = state / "update-log"
+  log.mkdir()
+  (log / "2026-10-01.jsonl").write_text(json.dumps({
+    "followups": ["Legacy revisit b"],
+  }) + "\n")
+  path = "mocs/people.md"
+  assert memory_runner._consolidation_candidates(staging, {}) == [path]
+  item = memory_runner._consolidation_item(staging, path, {})
+  assert item["leads"] == ["Legacy revisit b"]
+  memory_runner._record_consolidation_attempt(path, offered_leads=item["leads"])
+  memory_runner._mark_consolidated_through_publication(
+    [path], graph=json.loads((staging / "graph.json").read_text()),
+  )
+  assert memory_runner._consolidation_candidates(staging, {}) == []
+
+
+def test_same_run_map_review_followup_does_not_become_pending_input(state, tmp_path):
+  staging = tmp_path / "staging"
+  _shared_graph(staging)
+  _settle(staging, "people", "projects")
+  _publish_followups(
+    state, ["Keep shared-fact separate"], consolidated=["people"], input_leads=[],
+  )
+  memory_runner._mark_consolidated_through_publication(
+    ["mocs/people.md"], input_leads=[], graph=json.loads((staging / "graph.json").read_text()),
+  )
+  assert memory_runner._consolidation_candidates(staging, {}) == []
+
+
+def test_accepted_map_review_leads_reach_same_run_neighbors_as_standing(
+  state, tmp_path,
+):
+  from datetime import UTC, datetime
+
+  staging = tmp_path / "staging"
+  graph = _graph(staging, {
+    "people": ["alpha-fact"], "projects": ["beta-fact"], "tools": ["gamma-fact"],
+  })
+  _settle(staging, "people", "projects", "tools")
+  paths = ["mocs/people.md", "mocs/projects.md"]
+  lead = "Review beta-fact's cue"
+  reverse = "Review alpha-fact's cue"
+  tools_lead = "Review gamma-fact's cue"
+  origins = {paths[0]: [lead, tools_lead], paths[1]: [reverse]}
+  for path in paths:
+    memory_runner._record_consolidation_attempt(
+      path, offered_leads=memory_runner._consolidation_item(staging, path, {})["leads"],
+    )
+  log = state / "update-log"
+  log.mkdir()
+  (log / "2026-12-03.jsonl").write_text(json.dumps({
+    "timestamp": datetime.now(UTC).isoformat(),
+    "input_leads": [], "map_review_leads": origins,
+  }) + "\n")
+  memory_runner._mark_consolidated_through_publication(
+    paths, map_review_leads=origins, graph=graph,
+  )
+
+  assert memory_runner._consolidation_candidates(staging, {}) == []
+  assert memory_runner._consolidation_item(staging, paths[0], {})["leads"] == [reverse]
+  assert memory_runner._consolidation_item(staging, paths[1], {})["leads"] == [lead]
+  assert memory_runner._consolidation_item(staging, "mocs/tools.md", {})["leads"] == [tools_lead]
+  _settle(staging, "people", "projects", "tools")
+  assert all(
+    not memory_runner._consolidation_item(staging, path, {})["leads"]
+    for path in [*paths, "mocs/tools.md"]
+  )
+
+
+def test_identical_new_map_and_input_leads_survive_offered_text(state, tmp_path):
+  staging = tmp_path / "staging"
+  graph = _graph(staging, {"people": ["a"], "projects": ["b"]})
+  _settle(staging, "people", "projects")
+  lead = "Recheck b in projects"
+  path = "mocs/projects.md"
+  cursor = memory_runner._read_consolidation_cursor()
+  cursor["pending_review_leads"] = {path: [lead]}
+  memory_runner._write_consolidation_cursor(cursor)
+  item = memory_runner._consolidation_item(staging, path, {})
+  assert item["leads"] == [lead]
+  memory_runner._record_consolidation_attempt(path, offered_leads=item["leads"])
+  memory_runner._mark_consolidated_through_publication(
+    [path], map_review_leads={"mocs/people.md": [lead]}, graph=graph,
+  )
+  assert memory_runner._consolidation_item(staging, path, {})["leads"] == [lead]
+  _settle(staging, "projects")
+  assert memory_runner._consolidation_item(staging, path, {})["leads"] == []
+
+  memory_runner._record_consolidation_attempt(path, offered_leads=[lead])
+  memory_runner._mark_consolidated_through_publication(
+    [path], input_leads=[lead], graph=graph,
+  )
+  assert memory_runner._consolidation_candidates(staging, {}) == [path]
+  assert memory_runner._consolidation_item(staging, path, {})["leads"] == [lead]
+
+
+def test_a_lead_reaches_its_map_however_many_nights_pass_first(state, tmp_path):
+  staging = tmp_path / "staging"
+  _shared_graph(staging)
+  _settle(staging, "people", "projects")
+  _reviewed_long_ago("projects")
+  _publish_followups(
+    state, ["Projects' cue for c reads stale."], consolidated=["people"],
+    day="2026-10-01", input_leads=[],
+  )
+  # Busy nights elsewhere push it out of the three most recent update logs.
+  for day in ("2026-10-02", "2026-10-03", "2026-10-04", "2026-10-05"):
+    _publish_followups(
+      state, ["Routine note about b."], consolidated=["people"], day=day,
+      input_leads=[],
+    )
+
+  item = memory_runner._consolidation_item(staging, "mocs/projects.md", {})
+
+  assert "Projects' cue for c reads stale." in item["leads"]
+
+
+def test_a_map_starved_for_nights_still_wakes_for_an_input_lead(state, tmp_path):
+  staging = tmp_path / "staging"
+  _shared_graph(staging)
+  _settle(staging, "people", "projects")
+  _reviewed_long_ago("projects")
+  lead = "Filed a fact; c in projects needs a sharper cue."
+  _publish_followups(
+    state, [lead], consolidated=["people"], day="2026-10-01", input_leads=[lead],
+  )
+  for day in ("2026-10-02", "2026-10-03", "2026-10-04"):
+    _publish_followups(
+      state, ["Routine note about b."], consolidated=["people"], day=day,
+      input_leads=[],
+    )
+
+  assert memory_runner._consolidation_candidates(staging, {}) == [
+    "mocs/projects.md",
+  ]
+
+
+@pytest.mark.parametrize("upgraded", [False, True])
+def test_a_lead_only_map_whose_review_fails_is_retried_with_its_lead(
+  state, monkeypatch, tmp_path, upgraded,
+):
+  staging = tmp_path / "staging"
+  _shared_graph(staging)
+  _settle(staging, "people", "projects")
+  if upgraded:
+    # A cursor written before successful reviews were kept apart.
+    cursor = json.loads(memory_runner._CONSOLIDATION_CURSOR.read_text())
+    cursor.pop("reviewed", None)
+    memory_runner._CONSOLIDATION_CURSOR.write_text(json.dumps(cursor))
+  lead = "Filed a fact; c in projects needs a sharper cue."
+  _publish_followups(state, [lead], consolidated=["people"], input_leads=[lead])
+  assert memory_runner._consolidation_candidates(staging, {}) == [
+    "mocs/projects.md",
+  ]
+
+  # The writer fails on that one item: nothing is accepted.
+  graph = json.loads((staging / "graph.json").read_text())
+  monkeypatch.setattr(
+    memory_runner, "_proposal",
+    lambda *_args, **_kwargs: memory_runner.ProposalOutcome(
+      status="degraded", proposal=None, provider=None, model=None,
+      attempted_agents=[{"provider": "claude", "model": "m", "supported": True}],
+    ),
+  )
+  result = memory_runner._consolidate_batches(
+    7, staging, graph, [], [], memory_runner.ProviderPool([]),
+  )
+  assert (result.accepted_mocs, result.rejected_moc_count) == ([], 1)
+
+  # The next night retries it, and the lead still reaches the review.
+  assert memory_runner._consolidation_candidates(staging, {}) == [
+    "mocs/projects.md",
+  ]
+  item = memory_runner._consolidation_item(staging, "mocs/projects.md", {})
+  assert lead in item["leads"]
+
+  # Once a review succeeds, the same lead wakes nothing again.
+  _settle(staging, "projects")
+  assert memory_runner._consolidation_candidates(staging, {}) == []
+
+
+def test_a_failed_review_still_wakes_and_delivers_after_busy_nights(
+  state, monkeypatch, tmp_path,
+):
+  staging = tmp_path / "staging"
+  _shared_graph(staging)
+  _settle(staging, "people", "projects")
+  _reviewed_long_ago("projects")
+  lead = "Filed a fact; c in projects needs a sharper cue."
+  _publish_followups(
+    state, [lead], consolidated=["people"], day="2026-10-01", input_leads=[lead],
+  )
+  graph = json.loads((staging / "graph.json").read_text())
+  monkeypatch.setattr(
+    memory_runner, "_proposal",
+    lambda *_args, **_kwargs: memory_runner.ProposalOutcome(
+      status="degraded", proposal=None, provider=None, model=None,
+      attempted_agents=[{"provider": "claude", "model": "m", "supported": True}],
+    ),
+  )
+  memory_runner._consolidate_batches(
+    7, staging, graph, [], [], memory_runner.ProviderPool([]),
+  )
+  # Busy nights elsewhere push the lead out of the three most recent logs.
+  for day in ("2026-10-02", "2026-10-03", "2026-10-04", "2026-10-05"):
+    _publish_followups(
+      state, ["Routine note about b."], consolidated=["people"], day=day,
+      input_leads=[],
+    )
+
+  assert memory_runner._consolidation_candidates(staging, {}) == [
+    "mocs/projects.md",
+  ]
+  item = memory_runner._consolidation_item(staging, "mocs/projects.md", {})
+  assert lead in item["leads"]
+
+
+def test_rotation_waits_for_usage_evidence_the_writer_has_not_seen(state, tmp_path):
+  staging = tmp_path / "staging"
+  _graph(staging, {"people": ["a"], "projects": ["b"]})
+  usage = {
+    "notes/a.md": {"needed": 1, "overreach": 0, "lookups_since_created": 2},
+    "notes/b.md": {"needed": 0, "overreach": 0, "lookups_since_created": 2},
+  }
+  _settle(staging, "people", "projects", usage=usage)
+
+  assert memory_runner._consolidation_candidates(staging, usage) == []
+
+  # A note first appearing in the usage record carries no lookup evidence.
+  usage["notes/new.md"] = {"needed": 0, "overreach": 0, "lookups_since_created": 0}
+  assert memory_runner._consolidation_candidates(staging, usage) == []
+
+  # A lookup that needed b, for the first time, reopens only b's map.
+  needed_b = {**usage, "notes/b.md": {
+    "needed": 1, "overreach": 0, "lookups_since_created": 3,
+  }, "notes/a.md": {**usage["notes/a.md"], "lookups_since_created": 3}}
+  assert memory_runner._consolidation_candidates(staging, needed_b) == [
+    "mocs/projects.md",
+  ]
+  _settle(staging, "projects", usage=needed_b)
+  assert memory_runner._consolidation_candidates(staging, needed_b) == []
+
+  # Needed again and again, b reopens its map only as that count doubles.
+  def needed(count: int) -> dict:
+    return {**needed_b, "notes/b.md": {**needed_b["notes/b.md"], "needed": count}}
+  assert memory_runner._consolidation_candidates(staging, needed(2)) == [
+    "mocs/projects.md",
+  ]
+  _settle(staging, "projects", usage=needed(2))
+  assert memory_runner._consolidation_candidates(staging, needed(3)) == []
+
+  # Lookups that need neither note reopen a map only as that count doubles:
+  # each map rotates in once, oldest first, then it is quiet again.
+  doubled = {
+    path: {**entry, "lookups_since_created": 4} for path, entry in needed_b.items()
+  }
+  assert memory_runner._consolidation_candidates(staging, doubled) == [
+    "mocs/people.md",
+  ]
+  _settle(staging, "people", usage=doubled)
+  assert memory_runner._consolidation_candidates(staging, doubled) == [
+    "mocs/projects.md",
+  ]
+  _settle(staging, "projects", usage=doubled)
+  assert memory_runner._consolidation_candidates(staging, doubled) == []
+  more = {
+    path: {**entry, "lookups_since_created": 7} for path, entry in doubled.items()
+  }
+  assert memory_runner._consolidation_candidates(staging, more) == []
+
+
+def test_rotation_still_serves_waiting_members_and_owed_maintenance(state, tmp_path):
+  staging = tmp_path / "staging"
+  graph = _graph(staging, {"people": ["a", "b"], "projects": ["c"]})
+  _settle(staging, "people", "projects")
+  assert memory_runner._consolidation_candidates(staging, {}) == []
+
+  # An oversized map left members out last time: it keeps rotating in.
+  memory_runner._record_consolidation_attempt(
+    "mocs/projects.md", omitted=["notes/c.md"],
+  )
+  memory_runner._mark_consolidated_through_publication(["mocs/projects.md"])
+  assert memory_runner._consolidation_candidates(staging, {}) == [
+    "mocs/projects.md",
+  ]
+  memory_runner._record_consolidation_attempt("mocs/projects.md")
+  memory_runner._mark_consolidated_through_publication(["mocs/projects.md"])
+  assert memory_runner._consolidation_candidates(staging, {}) == []
+
+  # A fixable flag on a note in no map cannot be cleared by any item.
+  graph["nodes"].append({
+    "id": "loose", "path": "notes/loose.md", "type": "note", "mocs": ["gone"],
+  })
+  graph["problems"] = [
+    {"kind": "bare_map_entry", "severity": "warning", "node": "loose"},
+  ]
+  (staging / "graph.json").write_text(json.dumps(graph), encoding="utf-8")
+  assert memory_runner._consolidation_candidates(staging, {}) == []
+
+  # A fixable flag on a member keeps that map in rotation until it clears.
+  graph["problems"].append(
+    {"kind": "description_too_long", "severity": "warning", "node": "b"},
+  )
+  (staging / "graph.json").write_text(json.dumps(graph), encoding="utf-8")
+  assert memory_runner._consolidation_candidates(staging, {}) == [
+    "mocs/people.md",
+  ]
+
+
+def test_maps_settled_before_usage_was_recorded_rotate_once_each(state, tmp_path):
+  staging = tmp_path / "staging"
+  _graph(staging, {"people": ["a"], "projects": ["b"]})
+  _settle(staging, "people", "projects")
+  cursor = json.loads(memory_runner._CONSOLIDATION_CURSOR.read_text())
+  cursor.pop("usage")
+  memory_runner._CONSOLIDATION_CURSOR.write_text(json.dumps(cursor))
+
+  assert memory_runner._consolidation_candidates(staging, {}) == ["mocs/people.md"]
+  _settle(staging, "people")
+  assert memory_runner._consolidation_candidates(staging, {}) == ["mocs/projects.md"]
+  _settle(staging, "projects")
+  assert memory_runner._consolidation_candidates(staging, {}) == []
 
 
 def test_oversized_neighborhood_visits_every_member_before_repeating(state, tmp_path):
@@ -127,14 +681,105 @@ def test_oversized_neighborhood_visits_every_member_before_repeating(state, tmp_
     _note(staging / "notes" / f"{slug}.md", slug, "projects", "x" * 60_000)
 
   passes = []
-  for _ in range(6):
+  graph = json.loads((staging / "graph.json").read_text())
+  for _ in range(3):
     item = memory_runner._consolidation_item(staging, "mocs/projects.md", {})
     passes.append([Path(path).stem for path in item["member_paths"]])
     memory_runner._record_consolidation_attempt(
       "mocs/projects.md", omitted=item["omitted_member_paths"],
+      member_offer=item["member_offer"],
+    )
+    memory_runner._record_consolidation_fingerprint(staging, "mocs/projects.md", {})
+    memory_runner._mark_consolidated_through_publication(
+      ["mocs/projects.md"], graph=graph,
     )
 
-  assert passes == [["a", "b"], ["c", "d"], ["e", "f"]] * 2
+  assert passes == [["a", "b"], ["c", "d"], ["e", "f"]]
+  assert memory_runner._consolidation_candidates(staging, {}) == []
+
+
+def test_member_pass_does_not_advance_on_failed_publication(state, tmp_path):
+  staging = tmp_path / "staging"
+  graph = _graph(staging, {"projects": list("abc")})
+  for slug in "abc":
+    _note(staging / "notes" / f"{slug}.md", slug, "projects", "x" * 90_000)
+  path = "mocs/projects.md"
+  first = memory_runner._consolidation_item(staging, path, {})
+  assert first["member_paths"] == ["notes/a.md"]
+  memory_runner._record_consolidation_attempt(
+    path, omitted=first["omitted_member_paths"], member_offer=first["member_offer"],
+  )
+  assert memory_runner._consolidation_item(staging, path, {})["member_paths"] == first["member_paths"]
+  assert memory_runner._consolidation_candidates(staging, {}) == [path]
+  memory_runner._record_consolidation_fingerprint(staging, path, {})
+  memory_runner._mark_consolidated_through_publication([path], graph=graph)
+  assert memory_runner._consolidation_item(staging, path, {})["member_paths"] == ["notes/b.md"]
+  assert memory_runner._consolidation_candidates(staging, {}) == [path]
+
+
+def test_member_pass_reopens_changed_member_and_new_membership(state, tmp_path):
+  staging = tmp_path / "staging"
+  graph = _graph(staging, {"projects": ["a", "b"]})
+  for slug in "ab":
+    _note(staging / "notes" / f"{slug}.md", slug, "projects", "x" * 90_000)
+  path = "mocs/projects.md"
+  for _ in range(2):
+    item = memory_runner._consolidation_item(staging, path, {})
+    memory_runner._record_consolidation_attempt(
+      path, omitted=item["omitted_member_paths"], member_offer=item["member_offer"],
+    )
+    memory_runner._record_consolidation_fingerprint(staging, path, {})
+    memory_runner._mark_consolidated_through_publication([path], graph=graph)
+  assert memory_runner._consolidation_candidates(staging, {}) == []
+  _note(staging / "notes" / "a.md", "a", "projects", "changed" + "x" * 90_000)
+  graph = _graph(staging, {"projects": ["a", "b", "c"]})
+  _note(staging / "notes" / "a.md", "a", "projects", "changed" + "x" * 90_000)
+  _note(staging / "notes" / "b.md", "b", "projects", "x" * 90_000)
+  assert memory_runner._consolidation_candidates(staging, {}) == [path]
+  assert memory_runner._consolidation_item(staging, path, {})["member_paths"] == ["notes/a.md", "notes/c.md"]
+
+
+def test_single_oversized_member_is_diagnostic_not_perpetual_pending(state, tmp_path):
+  staging = tmp_path / "staging"
+  graph = _graph(staging, {"projects": ["huge"]})
+  _note(staging / "notes" / "huge.md", "huge", "projects", "x" * 170_000)
+  path = "mocs/projects.md"
+  item = memory_runner._consolidation_item(staging, path, {})
+  assert item["member_paths"] == item["omitted_member_paths"] == []
+  assert item["oversized_member_bodies"][0]["path"] == "notes/huge.md"
+  assert "split" in item["oversized_member_bodies"][0]["action"]
+  memory_runner._record_consolidation_attempt(path, member_offer=item["member_offer"])
+  memory_runner._record_consolidation_fingerprint(staging, path, {})
+  memory_runner._mark_consolidated_through_publication([path], graph=graph)
+  assert memory_runner._consolidation_candidates(staging, {}) == []
+
+
+def test_usage_wake_starts_a_fresh_member_pass(state, tmp_path):
+  staging = tmp_path / "staging"
+  graph = _graph(staging, {"projects": ["a", "b"]})
+  for slug in "ab":
+    _note(staging / "notes" / f"{slug}.md", slug, "projects", "x" * 90_000)
+  path = "mocs/projects.md"
+  usage = {}
+  for _ in range(2):
+    item = memory_runner._consolidation_item(staging, path, usage)
+    memory_runner._record_consolidation_attempt(
+      path, omitted=item["omitted_member_paths"], member_offer=item["member_offer"],
+    )
+    memory_runner._record_consolidation_fingerprint(staging, path, usage)
+    memory_runner._mark_consolidated_through_publication([path], graph=graph)
+  assert memory_runner._consolidation_candidates(staging, usage) == []
+  usage = {"notes/a.md": {"needed": 1}}
+  assert memory_runner._consolidation_candidates(staging, usage) == [path]
+  item = memory_runner._consolidation_item(staging, path, usage)
+  assert item["member_paths"] == ["notes/a.md"]
+  memory_runner._record_consolidation_attempt(
+    path, omitted=item["omitted_member_paths"], member_offer=item["member_offer"],
+  )
+  memory_runner._record_consolidation_fingerprint(staging, path, usage)
+  memory_runner._mark_consolidated_through_publication([path], graph=graph)
+  assert memory_runner._consolidation_candidates(staging, usage) == [path]
+  assert memory_runner._consolidation_item(staging, path, usage)["member_paths"] == ["notes/b.md"]
 
 
 def test_member_rotation_keeps_waiting_order_when_members_change(state, tmp_path):
@@ -572,3 +1217,300 @@ def test_writer_prose_cannot_replace_root_contract_text(state, tmp_path):
       )
     assert error.value.code == "invalid_memory_file"
   assert (staging / "index.md").read_text() == root
+
+
+# The run's model-call ledger: spend is reported for every call, not only for
+# accepted proposals.
+
+_PICK_RECEIPT = {"cost_usd": 0.12, "input_chars": 400, "output_chars": 30}
+
+
+def _saved_fact_chat() -> dict:
+  return {
+    "id": "known",
+    "messages": [{"role": "user", "text": "alpha moved"}],
+    "captures": [{"text": "Alpha moved to a new home."}],
+  }
+
+
+def _ledger_lane(monkeypatch, tmp_path, analyst_answer):
+  """One chat item whose saved-fact pick costs $0.12 before the analyst runs."""
+  staging = tmp_path / "staging"
+  graph = _graph(staging, {"projects": ["alpha-fact"]})
+  monkeypatch.setattr(memory_runner, "shortlist_worktree", lambda *_a, **_k: [
+    memory_runner.Candidate("alpha-fact", "notes/alpha-fact.md", "alpha", "claim"),
+  ])
+  monkeypatch.setattr(memory_runner, "_known_chat_sources", lambda _path: set())
+  monkeypatch.setattr(memory_runner, "_known_deleted_source_ids", lambda _path: set())
+  monkeypatch.setattr(memory_runner, "_known_deleted_source", lambda _path: False)
+  monkeypatch.setattr(memory_runner, "note_usage_evidence", lambda: {})
+  monkeypatch.setattr(memory_runner, "_consolidation_candidates", lambda _path, _usage=None: [])
+
+  def text(_provider, prompt, **_kwargs):
+    if prompt.startswith("You are Memory's update finder"):
+      return TextResult(
+        json.dumps({"facts": [{"fact": 0, "notes": ["alpha-fact"]}]}),
+        receipt=_PICK_RECEIPT,
+      )
+    return analyst_answer()
+
+  monkeypatch.setattr(memory_runner, "run_text", text)
+  return staging, graph
+
+
+def test_pick_spend_is_kept_when_the_pick_uses_up_the_work_window(
+  state, monkeypatch, tmp_path,
+):
+  clock = {"now": 0.0}
+  monkeypatch.setattr(
+    memory_runner, "time",
+    type("Clock", (), {"monotonic": staticmethod(lambda: clock["now"])}),
+  )
+
+  def analyst():  # pragma: no cover - the analyst must never be called
+    raise AssertionError("analyst ran after the window closed")
+
+  staging, graph = _ledger_lane(monkeypatch, tmp_path, analyst)
+  real_run_text = memory_runner.run_text
+
+  def slow_pick(provider, prompt, **kwargs):
+    clock["now"] = 100.0  # the pick consumes the rest of the window
+    return real_run_text(provider, prompt, **kwargs)
+
+  monkeypatch.setattr(memory_runner, "run_text", slow_pick)
+  pool = memory_runner.ProviderPool([{"provider": "codex", "model": "gpt-test"}])
+
+  result = memory_runner._consolidate_batches(
+    57, staging, graph, [_saved_fact_chat()], [], pool, deadline=50.0,
+  )
+
+  assert result.deferred_reason == "work_window_elapsed"
+  assert result.provider_outcomes == []
+  work = memory_runner._model_work_receipt(pool.calls)
+  assert work["attempt_count"] == 1
+  assert work["reported_cost_usd"] == 0.12
+  assert [
+    (a["call"], a["outcome"], a["batch"], a["item_outcome"]) for a in work["attempts"]
+  ] == [("possible_updates", "picked", 1, "deferred")]
+
+
+def test_pick_and_unreceipted_analyst_calls_are_kept_when_output_is_invalid(
+  state, monkeypatch, tmp_path,
+):
+  staging, graph = _ledger_lane(
+    monkeypatch, tmp_path, lambda: TextResult("not a JSON object"),
+  )
+  pool = memory_runner.ProviderPool([{"provider": "codex", "model": "gpt-test"}])
+
+  result = memory_runner._consolidate_batches(
+    57, staging, graph, [_saved_fact_chat()], [], pool,
+  )
+
+  assert result.provider_outcomes == []
+  assert result.rejected_chat_count == 1
+  work = memory_runner._model_work_receipt(pool.calls)
+  # The analyst call reported no receipt: it counts, with unknown cost.
+  assert work["attempt_count"] == 2
+  assert work["cost_reported_attempts"] == 1
+  assert work["reported_cost_usd"] == 0.12
+  assert [
+    (a["call"], a["outcome"], a["item_outcome"]) for a in work["attempts"]
+  ] == [
+    ("possible_updates", "picked", "rejected"),
+    ("analyst", "invalid_output", "rejected"),
+  ]
+
+
+def test_spend_is_kept_when_a_valid_proposal_is_rolled_back(
+  state, monkeypatch, tmp_path,
+):
+  staging, graph = _ledger_lane(
+    monkeypatch, tmp_path,
+    lambda: TextResult(json.dumps(_reviewed({})), receipt={"cost_usd": 0.5}),
+  )
+
+  def reject(*_args, **_kwargs):
+    raise memory_runner.ProposalValidationError(
+      "topology_regression", "would demote a routed node",
+    )
+
+  monkeypatch.setattr(memory_runner, "_apply_validated_proposal", reject)
+  pool = memory_runner.ProviderPool([{"provider": "codex", "model": "gpt-test"}])
+
+  result = memory_runner._consolidate_batches(
+    57, staging, graph, [_saved_fact_chat()], [], pool,
+  )
+
+  assert result.proposals == [] and result.provider_outcomes == []
+  assert result.deferred_reason == "topology_regression"
+  work = memory_runner._model_work_receipt(pool.calls)
+  assert work["reported_cost_usd"] == pytest.approx(0.62)
+  assert [
+    (a["call"], a["outcome"], a["item_outcome"]) for a in work["attempts"]
+  ] == [
+    ("possible_updates", "picked", "rejected"),
+    ("analyst", "topology_regression", "rejected"),
+  ]
+
+
+def test_ledger_separates_accepted_items_from_later_rejected_ones(
+  state, monkeypatch, tmp_path,
+):
+  answers = iter([
+    TextResult(json.dumps(_reviewed({})), receipt={"cost_usd": 0.3}),
+    TextResult("not a JSON object", receipt={"cost_usd": 0.2}),
+  ])
+  staging, graph = _ledger_lane(monkeypatch, tmp_path, lambda: next(answers))
+  chats = [
+    _saved_fact_chat(),
+    {**_saved_fact_chat(), "id": "known-2"},
+  ]
+  monkeypatch.setattr(memory_runner, "_proposal_batch", lambda remaining: remaining[:1])
+  pool = memory_runner.ProviderPool([{"provider": "codex", "model": "gpt-test"}])
+
+  result = memory_runner._consolidate_batches(57, staging, graph, chats, [], pool)
+
+  assert len(result.provider_outcomes) == 1
+  work = memory_runner._model_work_receipt(pool.calls)
+  assert work["reported_cost_usd"] == pytest.approx(0.12 + 0.3 + 0.12 + 0.2)
+  assert [(a["batch"], a["item_outcome"]) for a in work["attempts"]] == [
+    (1, "accepted"), (1, "accepted"), (2, "rejected"), (2, "rejected"),
+  ]
+
+
+def test_accepted_chat_lead_wakes_map_but_map_review_lead_waits_for_rotation(
+  state, monkeypatch, tmp_path,
+):
+  staging = tmp_path / "staging"
+  _shared_graph(staging)
+  _settle(staging, "people", "projects")
+  graph = json.loads((staging / "graph.json").read_text())
+  input_lead = "Filed a fact; c in projects needs a new cue."
+
+  def proposal(_app_id, _staging, batch, _audits, _providers, _deadline, **_kw):
+    assert batch
+    return memory_runner.ProposalOutcome(
+      "ok", _reviewed({"followups": [input_lead]}), "codex", "gpt-test", [],
+    )
+
+  monkeypatch.setattr(memory_runner, "_proposal", proposal)
+  monkeypatch.setattr(
+    memory_runner, "_apply_validated_proposal",
+    lambda _staging, value, **_kw: (value, [], [], graph),
+  )
+  result = memory_runner._consolidate_batches(
+    57, staging, graph, [{"id": "known", "messages": []}], [],
+    memory_runner.ProviderPool([]),
+  )
+  assert result.input_leads == [input_lead]
+  _publish_followups(
+    state, [input_lead], consolidated=[], input_leads=result.input_leads,
+  )
+  assert memory_runner._consolidation_candidates(staging, {}) == [
+    "mocs/projects.md",
+  ]
+
+  _settle(staging, "projects")
+  _publish_followups(
+    state, ["STANDING (projects): check shared-fact in people."],
+    consolidated=["projects"], input_leads=[],
+  )
+  assert memory_runner._consolidation_candidates(staging, {}) == []
+  item = memory_runner._consolidation_item(staging, "mocs/people.md", {})
+  assert "STANDING (projects): check shared-fact in people." in item["leads"]
+
+
+def test_batch_result_keeps_only_accepted_map_review_origins(
+  state, monkeypatch, tmp_path,
+):
+  staging = tmp_path / "staging"
+  graph = _graph(staging, {"people": ["alpha-fact"], "projects": ["beta-fact"]})
+  leads = iter(["Recheck beta-fact", "Recheck alpha-fact"])
+
+  def proposal(_app_id, _staging, _batch, _audits, _providers, _deadline, **_kw):
+    return memory_runner.ProposalOutcome(
+      "ok", _reviewed({"followups": [next(leads)]}), "codex", "gpt-test", [],
+    )
+
+  monkeypatch.setattr(memory_runner, "_proposal", proposal)
+  monkeypatch.setattr(
+    memory_runner, "_apply_validated_proposal",
+    lambda _staging, value, **_kw: (value, [], [], graph),
+  )
+  result = memory_runner._consolidate_batches(
+    57, staging, graph, [], [], memory_runner.ProviderPool([]),
+  )
+
+  assert result.accepted_mocs == ["mocs/people.md", "mocs/projects.md"]
+  assert result.map_review_leads == {
+    "mocs/people.md": ["Recheck beta-fact"],
+    "mocs/projects.md": ["Recheck alpha-fact"],
+  }
+  assert result.input_leads == []
+
+
+def test_oversized_missing_description_is_owner_work_not_writer_wake(state, tmp_path):
+  staging = tmp_path / "staging"
+  graph = _graph(staging, {"projects": ["huge"]})
+  _note(staging / "notes/huge.md", "huge", "projects", "x" * 170_000)
+  graph["problems"] = [{"kind": "missing_description", "node": "huge", "severity": "warning"}]
+  (staging / "graph.json").write_text(json.dumps(graph))
+  path = "mocs/projects.md"
+  item = memory_runner._consolidation_item(staging, path, {})
+  assert item["member_paths"] == []
+  assert memory_runner._maintenance_flags(staging) == []
+  owner = memory_runner._maintenance_diagnostics(staging)
+  assert owner[0]["owner"] == "memory-owner"
+  assert not owner[0]["actionable_by_writer"]
+  assert any(item.get("body_chars", 0) > 170_000 for item in owner)
+  memory_runner._record_consolidation_attempt(path, member_offer=item["member_offer"])
+  memory_runner._record_consolidation_fingerprint(staging, path, {})
+  memory_runner._mark_consolidated_through_publication([path], graph=graph)
+  assert memory_runner._consolidation_candidates(staging, {}) == []
+
+
+def test_map_rewrite_protects_oversized_and_unreadable_graph_members(state, tmp_path):
+  staging = tmp_path / "staging"
+  _graph(staging, {"projects": ["visible", "huge", "unreadable"]})
+  _note(staging / "notes/huge.md", "huge", "projects", "x" * 170_000)
+  (staging / "notes/unreadable.md").unlink()
+  item = memory_runner._consolidation_item(staging, "mocs/projects.md", {})
+  assert item["member_paths"] == ["notes/visible.md"]
+  editable = memory_runner._editable_map(item)
+  assert editable["members"] == {"visible", "huge", "unreadable"}
+  with pytest.raises(memory_runner.ProposalValidationError) as error:
+    memory_runner._normalize_proposal(
+      _reviewed({"updates": [{"path": "mocs/projects.md",
+                             "content": _map_rewrite(["visible"])}]}),
+      allowed_chat_ids=set(), editable_map=editable,
+    )
+  assert error.value.code == "map_member_unlinked"
+
+
+def test_member_usage_acknowledges_only_delivered_bucket_after_publication(state, tmp_path):
+  staging = tmp_path / "staging"
+  graph = _graph(staging, {"projects": ["a", "b"]})
+  for slug in "ab":
+    _note(staging / "notes" / f"{slug}.md", slug, "projects", "x" * 90_000)
+  path = "mocs/projects.md"
+  usage = {"notes/a.md": {"needed": 0}}
+  first = memory_runner._consolidation_item(staging, path, usage)
+  assert first["member_paths"] == ["notes/a.md"]
+  memory_runner._record_consolidation_attempt(
+    path, omitted=first["omitted_member_paths"], member_offer=first["member_offer"],
+  )
+  memory_runner._record_consolidation_fingerprint(staging, path, usage)
+  # Failure leaves A's body and usage unacknowledged, and retries A's window.
+  assert memory_runner._consolidation_item(staging, path, usage)["member_paths"] == ["notes/a.md"]
+  memory_runner._mark_consolidated_through_publication([path], graph=graph)
+  usage = {"notes/a.md": {"needed": 1}}
+  second = memory_runner._consolidation_item(staging, path, usage)
+  assert second["member_paths"] == ["notes/b.md"]
+  memory_runner._record_consolidation_attempt(
+    path, omitted=second["omitted_member_paths"], member_offer=second["member_offer"],
+  )
+  memory_runner._record_consolidation_fingerprint(staging, path, usage)
+  assert memory_runner._consolidation_item(staging, path, usage)["member_paths"] == ["notes/b.md"]
+  memory_runner._mark_consolidated_through_publication([path], graph=graph)
+  assert memory_runner._consolidation_candidates(staging, usage) == [path]
+  assert memory_runner._consolidation_item(staging, path, usage)["member_paths"] == ["notes/a.md"]

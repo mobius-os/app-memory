@@ -3,6 +3,7 @@ import importlib
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -422,26 +423,15 @@ class MemorySearchContractTests(unittest.TestCase):
         )
       self.assertNotEqual(first, second)
 
-  def test_navigator_can_open_only_host_verified_linked_nodes(self):
+  def test_selector_can_choose_only_shortlisted_notes(self):
     with tempfile.TemporaryDirectory() as raw:
       store, search = _load(Path(raw))
       _commit(store)
-      actions = iter([
-        {
-          "finish": False,
-          "expand": [{
-            "from": "index", "nodes": ["../../owner-secret", "quiet-ui"],
-          }],
-          "selected": [],
-        },
-        {
-          "finish": True, "expand": [],
-          "selected": ["../../owner-secret", "quiet-ui"],
-        },
-      ])
       with mock.patch.object(
         search, "_live_text_call",
-        return_value=lambda _prompt: json.dumps(next(actions)),
+        return_value=lambda _prompt: json.dumps({
+          "selected": ["../../owner-secret", "quiet-ui"],
+        }),
       ):
         result = search.retrieve("What interface style is preferred?")
 
@@ -449,11 +439,11 @@ class MemorySearchContractTests(unittest.TestCase):
       self.assertEqual(result.files, ("notes/quiet-ui.md",))
       self.assertNotIn("owner-secret", result.answer)
       self.assertEqual(
-        [node.path for node in result.traversal.opened],
-        ["index.md", "notes/quiet-ui.md"],
+        [item.path for item in result.traversal.candidates],
+        ["notes/quiet-ui.md"],
       )
 
-  def test_provider_failure_falls_back_to_lexical_graph_traversal(self):
+  def test_provider_failure_falls_back_to_lexical_choice_over_the_shortlist(self):
     with tempfile.TemporaryDirectory() as raw:
       store, search = _load(Path(raw))
       _commit(store)
@@ -476,10 +466,8 @@ class MemorySearchContractTests(unittest.TestCase):
         search,
         "_live_text_call",
         return_value=lambda _prompt: json.dumps({
-          "finish": True,
-          "expand": [],
           "selected": [],
-          "reason": "No opened node records the requested fact.",
+          "reason": "No candidate records the requested fact.",
         }),
       ):
         result = search.retrieve("quiet interface")
@@ -542,7 +530,11 @@ class MemorySearchContractTests(unittest.TestCase):
       self.assertEqual(trace["candidates"], ["notes/quiet-ui.md"])
       self.assertEqual(trace["question"], "quiet UI preference")
       self.assertEqual(trace["traversal"]["selected"], ["notes/quiet-ui.md"])
-      self.assertEqual(trace["traversal"]["opened"][0]["path"], "index.md")
+      self.assertEqual(trace["traversal"]["method"], "search_pick")
+      self.assertEqual(
+        trace["traversal"]["opened"],
+        [{"id": "quiet-ui", "path": "notes/quiet-ui.md", "rank": 1}],
+      )
 
   def test_run_requires_the_query_and_chat_id_contract_exactly(self):
     with tempfile.TemporaryDirectory() as raw:
@@ -572,32 +564,42 @@ class MemorySearchContractTests(unittest.TestCase):
   def test_symlinked_note_is_never_read_or_emitted(self):
     with tempfile.TemporaryDirectory() as raw:
       store, search = _load(Path(raw))
-      _commit(store, title="Secret project", body="safe fact")
-      original_read = search.read_revision_file
+      pointer = _commit(store, title="Secret project", body="safe fact")
+      # Publication refuses symlinks, so forge a commit whose tree has one
+      # pointing outside the repository and whose graph lists it as a note.
+      graph = json.loads(store.read_revision_file(pointer["commit"], "graph.json"))
+      graph["nodes"].append({
+        "id": "leak", "type": "note", "title": "Secret project leak",
+        "description": "secret project", "path": "notes/leak.md",
+      })
 
-      def reject_note(commit, rel, **kwargs):
-        if rel == "notes/quiet-ui.md":
-          raise ValueError("unsafe memory source")
-        return original_read(commit, rel, **kwargs)
+      def blob(data: bytes) -> str:
+        proc = subprocess.run(
+          ["git", "-C", str(store.REPOSITORY), "hash-object", "-w", "--stdin"],
+          input=data, capture_output=True, check=True, env=store._git_env(),
+        )
+        return proc.stdout.decode().strip()
 
-      actions = iter([
-        {
-          "finish": False,
-          "expand": [{"from": "index", "nodes": ["quiet-ui"]}],
-          "selected": [],
-        },
+      graph["edges"].append({"kind": "link", "source": "index", "target": "leak"})
+      store._git("read-tree", pointer["commit"])
+      store._git("update-index", "--add", "--cacheinfo",
+                 f"120000,{blob(b'../../../owner-secret')},notes/leak.md")
+      store._git("update-index", "--add", "--cacheinfo",
+                 f"100644,{blob(json.dumps(graph).encode())},graph.json")
+      tree = store._git("write-tree", text=True).stdout.strip()
+      forged = store._git(
+        "commit-tree", tree, "-p", pointer["commit"], "-m", "forged", text=True,
+      ).stdout.strip()
+      store._git("update-ref", "refs/heads/main", forged)
+      store._atomic_text(store.READY, json.dumps({**pointer, "commit": forged}))
+
+      result = search.retrieve("secret project")
+
+      self.assertEqual(result.commit, forged)
+      self.assertEqual(result.files, ("notes/quiet-ui.md",))
+      self.assertNotIn("notes/leak.md", [
+        item.path for item in result.traversal.candidates
       ])
-      with (
-        mock.patch.object(search, "read_revision_file", side_effect=reject_note),
-        mock.patch.object(
-          search, "_live_text_call",
-          return_value=lambda _prompt: json.dumps(next(actions)),
-        ),
-      ):
-        result = search.retrieve("secret project")
-
-      self.assertEqual(result.status, search.RESULT_FAILED)
-      self.assertEqual(result.files, ())
 
   def test_pointer_change_mid_read_does_not_mix_commits(self):
     with tempfile.TemporaryDirectory() as raw:
@@ -668,25 +670,19 @@ class MemorySearchContractTests(unittest.TestCase):
     with tempfile.TemporaryDirectory() as raw:
       store, search = _load(Path(raw))
       pointer = _commit(store)
-      original_read = search.read_revision_file
+      original_read = store.read_revision_file
 
-      def corrupt_graph(commit, rel, **kwargs):
-        if rel == "graph.json":
-          return "{not-json"
-        return original_read(commit, rel, **kwargs)
+      for broken in ("{not-json", '{"nodes":"not-a-list"}'):
 
-      with mock.patch.object(search, "read_revision_file", side_effect=corrupt_graph):
-        failed = search.retrieve("quiet interface")
-      self.assertEqual(failed.status, search.RESULT_FAILED)
+        def corrupt_graph(commit, rel, **kwargs):
+          if rel == "graph.json":
+            return broken
+          return original_read(commit, rel, **kwargs)
 
-      def malformed_graph(commit, rel, **kwargs):
-        if rel == "graph.json":
-          return '{"nodes":"not-a-list"}'
-        return original_read(commit, rel, **kwargs)
-
-      with mock.patch.object(search, "read_revision_file", side_effect=malformed_graph):
-        malformed = search.retrieve("quiet interface")
-      self.assertEqual(malformed.status, search.RESULT_FAILED)
+        with mock.patch.object(store, "read_revision_file", side_effect=corrupt_graph):
+          failed = search.retrieve("quiet interface")
+        self.assertEqual(failed.status, search.RESULT_FAILED)
+        self.assertEqual(failed.reason, search.RESULT_REASON_READ_FAILED)
 
       empty = search.retrieve("a subject absent from every note")
       self.assertEqual(empty.status, search.RESULT_EMPTY)

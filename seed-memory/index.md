@@ -8,13 +8,14 @@ This is your **Home** map — the root of your knowledge graph at
 `/data/shared/memory/`, surfaced as the **Memory** app when that app is
 installed. It is never injected at session start. The live Memory app's system
 prompt teaches the main agent to formulate a focused question for its read-only
-lookup subagent, which traverses this map and returns only relevant facts with
-file pointers. Everything below is reachable from here.
+lookup, which searches root-linked notes and returns a catalogue with
+verified file pointers. Everything below is reachable from here.
 
 The scheduled Memory consolidator records what is **useful for the future and
 specific to this user/instance** — durable facts about the partner
-(preferences, interests, personality), and hard-won bugs hit *here* — not
-everything, and not generic app/platform how-to. The main chat agent is a
+(preferences, decisions and their reasons, working style, where things live)
+and the partner-facing impact of past problems — not a bug's mechanism or fix,
+not everything, and not generic app/platform how-to. The main chat agent is a
 read-only consumer of this graph; it does not maintain these files during a
 turn. See [[how-the-memory-graph-works]] for the boundary.
 
@@ -43,5 +44,5 @@ graph has no dependency on any other app.
 Each chat keeps its own platform-owned note (`chats/<id>/index.md`) with a
 one-line name, short Summary, and cumulative full Digest. The base platform
 injects only recent names + Summaries. Those chat notes are continuity state, not
-knowledge-graph nodes; the scheduled Memory app receives structurally redacted
-chat text through its reviewed capability and promotes only durable facts.
+knowledge-graph nodes; working agents save durable facts
+during chats for the scheduled Memory app to reconcile.

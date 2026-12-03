@@ -9,7 +9,7 @@ noise, tokens, and time beside the previous run. Use it before and after any
 change to search, organisation, admission, or consolidation.
 
   python3 memory_benchmark.py freeze [size]
-  python3 memory_benchmark.py run [parallel] [walk|deep]
+  python3 memory_benchmark.py run [parallel] [shortlist|live|deep]
 """
 
 from __future__ import annotations
@@ -19,19 +19,14 @@ import statistics
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from memory_index import shortlist
 from memory_search import (
-  RESULT_EMPTY,
-  RESULT_FAILED,
-  RESULT_HIT,
-  RESULT_REASON_NOT_READY,
-  RecallResult,
-  _prepare_request,
-  deep_replay_batch,
-  retrieve,
+  RESULT_EMPTY, RESULT_FAILED, RESULT_HIT, deep_replay_batch, retrieve_at,
 )
-from memory_store import STATE, ready_pointer, read_revision_file
+from memory_store import STATE, latest_audit_rows, load_recall_guidance, read_jsonl, ready_pointer, read_revision_file
 
 BENCHMARK = STATE / "benchmark"
 REPLAY_SET = BENCHMARK / "replay-set.json"
@@ -40,47 +35,51 @@ DEFAULT_SIZE = 50
 DEFAULT_PARALLEL = 4
 
 
-def retrieve_deep(question: str) -> RecallResult:
-  """The nightly reference lookup against the published graph, untracked."""
-  request = _prepare_request(question, "")
-  if request.commit is None:
-    return RecallResult(RESULT_FAILED, "Memory lookup failed.", reason=RESULT_REASON_NOT_READY)
-  [result], _attempts = deep_replay_batch([request.question], request.commit)
-  files = tuple((result or {}).get("selected") or ())
-  return RecallResult(
-    RESULT_HIT if files else RESULT_EMPTY, "Deep reference selection.",
-    files=files, commit=request.commit,
-  )
+@dataclass(frozen=True)
+class ReplayRead:
+  status: str
+  files: tuple[str, ...]
+  attempts: tuple[dict, ...] = ()
 
 
-READERS = {
-  "walk": retrieve,
-  "deep": retrieve_deep,
-}
+def retrieve_live(question: str, commit: str, guidance: dict) -> ReplayRead:
+  result = retrieve_at(question, commit, guidance)
+  decisions = result.traversal.decisions if result.traversal else ()
+  return ReplayRead(result.status, result.files, tuple(
+    attempt for decision in decisions for attempt in decision.get("attempts", ())
+  ))
 
 
-def _jsonl(pattern: str) -> list[dict]:
-  rows = []
-  for path in sorted(STATE.glob(pattern)):
-    for line in path.read_text(encoding="utf-8").splitlines():
-      try:
-        row = json.loads(line)
-      except ValueError:
-        continue
-      if isinstance(row, dict):
-        rows.append(row)
-  return rows
+def retrieve_deep(question: str, commit: str, _guidance: dict) -> ReplayRead:
+  [result], attempts = deep_replay_batch([question], commit)
+  if result is None:
+    return ReplayRead(RESULT_FAILED, (), tuple(attempts))
+  paths = tuple(result["selected"])
+  return ReplayRead(RESULT_HIT if paths else RESULT_EMPTY, paths, tuple(attempts))
+
+
+def retrieve_shortlist(question: str, commit: str, _guidance: dict) -> ReplayRead:
+  """Provider-free ceiling on recall, not a simulation of final selection."""
+  paths = tuple(item.path for item in shortlist(commit, question))
+  return ReplayRead(RESULT_HIT if paths else RESULT_EMPTY, paths)
+
+
+READERS = {"live": retrieve_live, "deep": retrieve_deep, "shortlist": retrieve_shortlist}
 
 
 def _paths(value) -> set[str]:
   return {item for item in value or () if isinstance(item, str)}
 
 
-def _current_note_paths() -> set[str]:
+def _published_commit() -> str:
   pointer = ready_pointer()
   if not pointer:
     raise SystemExit("Memory has no published graph yet.")
-  graph = json.loads(read_revision_file(pointer["commit"], "graph.json"))
+  return pointer["commit"]
+
+
+def _current_note_paths(commit: str) -> set[str]:
+  graph = json.loads(read_revision_file(commit, "graph.json"))
   return {node["path"] for node in graph.get("nodes", []) if node.get("path")}
 
 
@@ -92,12 +91,13 @@ def freeze(size: int = DEFAULT_SIZE) -> dict:
   worth recalling carry no expectation to score and are left out.
   """
   questions = {
-    row["read_id"]: row["question"] for row in _jsonl("read-log/*.jsonl")
+    row["read_id"]: row["question"] for path in sorted((STATE / "read-log").glob("*.jsonl"))
+    for row in read_jsonl(path)
     if isinstance(row.get("read_id"), str) and isinstance(row.get("question"), str)
   }
-  existing = _current_note_paths()
+  existing = _current_note_paths(_published_commit())
   cases: dict[str, dict] = {}
-  for audit in _jsonl("recall-audit/*.jsonl"):
+  for audit in latest_audit_rows(STATE):
     read_id = audit.get("read_id")
     if audit.get("outcome") not in {"ok", "miss"} or read_id not in questions:
       continue
@@ -130,24 +130,28 @@ def freeze(size: int = DEFAULT_SIZE) -> dict:
   return replay
 
 
-def _usage(result) -> tuple[int, int, list[str]]:
-  tokens = calls = 0
-  providers = []
-  for decision in (result.traversal.decisions if result.traversal else ()):
-    for attempt in decision.get("attempts") or ():
-      if attempt.get("skipped"):
-        continue
-      calls += 1
-      if attempt.get("outcome") == "ok":
-        providers.append(attempt.get("provider"))
-      usage = (attempt.get("usage_receipt") or {}).get("usage") or {}
-      tokens += sum(v for v in usage.values() if isinstance(v, int))
-  return tokens, calls, providers
+def _usage(result: ReplayRead) -> tuple[int | None, int, list[str]]:
+  attempts = [a for a in result.attempts if not a.get("skipped")]
+  providers = sorted({a["provider"] for a in attempts if a.get("outcome") == "ok"})
+  total = 0
+  for attempt in attempts:
+    usage = (attempt.get("usage_receipt") or {}).get("usage") or {}
+    if "input_tokens" not in usage or "output_tokens" not in usage:
+      return None, len(attempts), providers
+    # Codex cached input is included in input_tokens. Claude reports cache
+    # reads and creation separately from its ordinary input.
+    counts = [usage["input_tokens"], usage["output_tokens"]]
+    if attempt["provider"] == "claude":
+      counts.extend(usage.get(key, 0) for key in ("cache_creation_input_tokens", "cache_read_input_tokens"))
+    if any(type(n) is not int or n < 0 for n in counts):
+      return None, len(attempts), providers
+    total += sum(counts)
+  return total, len(attempts), providers
 
 
-def _replay(case: dict, existing: set[str], reader=None) -> dict:
+def _replay(case: dict, existing: set[str], read) -> dict:
   started = time.monotonic()
-  result = (reader or READERS["walk"])(case["question"])
+  result = read(case["question"])
   seconds = round(time.monotonic() - started, 1)
   # Notes merged away since freezing cannot be found by any reader.
   expected = set(case["expected"]) & existing
@@ -162,17 +166,19 @@ def _replay(case: dict, existing: set[str], reader=None) -> dict:
     "selected": len(selected),
     "missed": sorted(expected - selected),
     "extra": sorted(selected - expected),
-    "recall": len(found) / len(expected) if expected else None,
+    "recall": len(found) / len(expected) if expected and result.status != RESULT_FAILED else None,
     "tokens": tokens,
     "model_calls": calls,
-    "providers": sorted(set(providers)),
+    "providers": providers,
     "seconds": seconds,
   }
 
 
 def _summary(results: list[dict]) -> dict:
   scored = [r for r in results if r["recall"] is not None]
-  selected = sum(r["selected"] for r in results)
+  completed = [r for r in results if r["status"] != RESULT_FAILED]
+  measured = [r["tokens"] for r in results if r["tokens"] is not None]
+  selected = sum(r["selected"] for r in completed)
   return {
     "cases": len(results),
     "mean_recall": (
@@ -180,11 +186,10 @@ def _summary(results: list[dict]) -> dict:
     ),
     "full_hits": sum(1 for r in scored if r["found"] == r["expected"]),
     "noise": round(
-      sum(len(r["extra"]) for r in results) / selected, 3,
-    ) if selected else 0.0,
-    "median_tokens": (
-      statistics.median(r["tokens"] for r in results) if results else None
-    ),
+      sum(len(r["extra"]) for r in completed) / selected, 3,
+    ) if selected else (0.0 if completed else None),
+    "cases_with_token_counts": len(measured),
+    "median_tokens": statistics.median(measured) if measured else None,
     "median_seconds": (
       statistics.median(r["seconds"] for r in results) if results else None
     ),
@@ -195,35 +200,47 @@ def _summary(results: list[dict]) -> dict:
   }
 
 
-def run(parallel: int = DEFAULT_PARALLEL, reader: str = "walk") -> dict:
+def run(parallel: int = DEFAULT_PARALLEL, reader: str = "live") -> dict:
   try:
     replay = json.loads(REPLAY_SET.read_text(encoding="utf-8"))
   except FileNotFoundError:
     raise SystemExit("No replay set yet; run `memory_benchmark.py freeze` first.")
-  existing = _current_note_paths()
+  commit = _published_commit()
+  existing = _current_note_paths(commit)
+  guidance = (load_recall_guidance() or {}) if reader == "live" else {}
+
+  def read(question):
+    return READERS[reader](question, commit, guidance)
+
   previous = sorted(RUNS.glob("*.json"))
   with ThreadPoolExecutor(max_workers=max(1, parallel)) as pool:
     results = list(pool.map(
-      lambda case: _replay(case, existing, READERS[reader]), replay["cases"],
+      lambda case: _replay(case, existing, read),
+      replay["cases"],
     ))
   record = {
-    "schema": 1,
+    "schema": 2,
     "at": datetime.now(UTC).isoformat(),
     "reader": reader,
-    "graph_commit": ready_pointer()["commit"],
+    "graph_commit": commit,
+    "guidance": guidance.get("instruction") or "",
     "replay_frozen_at": replay["frozen_at"],
     "summary": _summary(results),
     "results": results,
   }
+  if previous:
+    before = json.loads(previous[-1].read_text(encoding="utf-8"))
+    if (before.get("schema") == record["schema"]
+        and before.get("guidance") == record["guidance"]
+        and before.get("replay_frozen_at") == replay["frozen_at"]
+        and before.get("graph_commit") == commit
+        and before.get("reader") == reader):
+      record["previous_summary"] = before["summary"]
   RUNS.mkdir(parents=True, exist_ok=True)
-  stamp = record["at"].replace(":", "").replace("-", "")[:15]
+  stamp = record["at"].split("+")[0].replace(":", "").replace("-", "")
   (RUNS / f"{stamp}.json").write_text(
     json.dumps(record, indent=1, ensure_ascii=False) + "\n",
   )
-  if previous:
-    before = json.loads(previous[-1].read_text(encoding="utf-8"))
-    if before.get("replay_frozen_at") == replay["frozen_at"]:
-      record["previous_summary"] = before["summary"]
   return record
 
 
@@ -236,7 +253,7 @@ def main(argv: list[str]) -> int:
   if command == "run":
     record = run(
       int(argv[2]) if len(argv) > 2 else DEFAULT_PARALLEL,
-      argv[3] if len(argv) > 3 else "walk",
+      argv[3] if len(argv) > 3 else "live",
     )
     print(json.dumps({
       key: record[key]

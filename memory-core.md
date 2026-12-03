@@ -68,7 +68,8 @@ owning source. Then call Memory's `search` tool (`memory_search`) with that
 description. It returns the relevant candidates. If the result says discovery is incomplete, treat it as partial
 rather than exhaustive.
 
-A search can take a few minutes, and the tool waits for its result. Start it
+A search usually takes seconds but can take a few minutes, and the tool waits
+for its result. Start it
 alongside independent source reads, searches, or diagnostics where your harness
 allows parallel tool calls; keep investigating without it, then use the result
 before the first material recommendation, design commitment, or final answer it
@@ -127,8 +128,9 @@ future task go better, across their life and their work:
 What does not: implementation truth — how code works, which fix shipped, a
 bug's mechanism, anything the code, Git history, files, or a skill already
 state. Save a technical point only when it is a stable, cross-cutting
-invariant about how work affects the partner, stated as the invariant, not the
-implementation. When asked to remember something the code already records,
+invariant about how work affects the partner, stated as the invariant and its
+reason for the partner, never as how a specific screen, component, or code
+path behaves. When asked to remember something the code already records,
 save what was surprising or non-obvious about it. Not this task's progress
 either; that belongs in `checkpoint_chat`. Never save secrets or credentials,
 sensitive personal details the partner has not asked you to keep, or
@@ -141,9 +143,18 @@ fix" — but mark the completion as unconfirmed unless the partner confirmed it.
 
 Write each fact so it stands alone months from now: lead with the fact, then
 why it holds and how a future agent should apply it. Use absolute dates, and
-keep exact names, links, and identifiers when they help someone act. Keep the
-partner's own scope and confidence — "asked for a plan before editing the
-Reflection app" is not "always wants plans first". When a fact replaces an
-earlier one, say what it supersedes. Most turns save nothing. Memory's nightly
+keep the exact details a later question could turn on: amounts, counts, names,
+places, links, and identifiers ("an $800 handbag from Saks", not "luxury
+purchases"). Keep the partner's own scope and confidence — "asked for a plan
+before editing the Reflection app" is not "always wants plans first". When the
+partner states something about themselves in general ("I don't eat pork", "I
+hate early flights"), save it at that general scope even if it came up during
+one task, with the task as context. A choice they made is only evidence: save
+it with its context, and widen it to a general preference only when they say
+so or the same choice keeps recurring. The sensitivity rule above still
+applies — a health condition or similar detail is saved only when the partner
+shares it so it can be used. When something changes — a move, a new job, a new
+count — save the new value with its date and say what it replaces. Most turns
+save nothing. Memory's nightly
 writer files each saved fact into the graph, merging duplicates and
 superseding stale claims.

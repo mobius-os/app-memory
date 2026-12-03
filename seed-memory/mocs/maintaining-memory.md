@@ -22,22 +22,21 @@ returned text and verified file pointers.
 ## The short version
 
 - **Promote sparingly.** The scheduled pass records durable, future-useful facts
-  *about the user and this instance* (preferences, interests, personality, or a
-  hard-won local bug + root cause), with chat provenance. It defaults to no
+  *about the user and this instance* (preferences, decisions and their reasons,
+  working style, where things live, and the partner-facing impact of past
+  problems, never a bug's mechanism or fix), with chat provenance. It defaults to no
   graph change.
 - **Keep continuity separate.** The base platform owns each chat's short
   Summary and cumulative Digest. They remain available when Memory is removed
   and are never graph startup context.
-- **Keep evidence inspectable.** For chats that support durable notes, Memory
-  retains the bounded, structurally redacted source text its analyst reviewed.
-  Deleting the chat removes its backlink and identifier but keeps that evidence
-  beside the memory under an opaque deleted-source marker.
+- **Keep provenance inspectable.** A fact cites the supporting chat. Memory
+  keeps compact source metadata, not a second copy of the conversation. When
+  a source chat is deleted, its current backlink becomes an opaque marker.
 - **One idea per note.** Title it as the specific claim. Link every note into
   at least one map ([[index]] → maps → notes). No orphans.
-- **Recall deliberately.** The main agent formulates what prior context it
-  needs; Memory's tool-free navigator follows described links from the root and
-  returns a pageable catalogue from one pinned immutable commit. The agent then
-  reads every useful candidate in full through lossless body pages.
-- **Learn from misses.** The nightly pass replays every new read with
-  wider/deeper traversal, records important misses, improves the shortest
-  routing path that hid them, and prunes facts proven stale while in view.
+- **Recall deliberately.** Search from a focused request. Only root-linked
+  notes are eligible; the agent reads useful catalogue entries from the
+  same pinned revision.
+- **Learn from misses.** Compare live selections with a reference, then
+  distinguish a note the search missed from one the selector saw and passed
+  over. Correct outdated claims and improve descriptions and routing cues.

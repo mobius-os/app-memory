@@ -16,6 +16,50 @@ _SOURCE_ID = re.compile(r"^[0-9a-f]{32}$")
 MAX_DESCRIPTION_CHARS = 2_000
 
 
+def recall_nodes(graph: object) -> dict[str, dict]:
+  """The node table shared by readers of a pinned graph or a writer snapshot."""
+  if not isinstance(graph, dict) or not isinstance(graph.get("edges"), list):
+    raise ValueError("invalid memory graph")
+  nodes = graph.get("nodes")
+  if not isinstance(nodes, list):
+    raise ValueError("invalid memory graph")
+  # Check both names before indexing: a dict would hide a duplicate root.
+  roots = [
+    node for node in nodes if isinstance(node, dict)
+    and (node.get("id") == "index" or node.get("path") == "index.md")
+  ]
+  if not roots:
+    raise ValueError("memory graph has no root")
+  if (len(roots) != 1 or roots[0].get("id") != "index"
+      or roots[0].get("path") != "index.md" or roots[0].get("type") not in ("index", "moc", None)):
+    raise ValueError("invalid memory graph root")
+  return {
+    node["id"]: node for node in nodes
+    if isinstance(node, dict) and isinstance(node.get("id"), str)
+    and isinstance(node.get("path"), str)
+  }
+
+
+def reachable_from_root(edges: list[dict], ids: set[str]) -> set[str]:
+  """The root and every node linked from it, including via cyclic maps."""
+  adjacency: dict[str, list[str]] = {}
+  for edge in edges:
+    if (
+      isinstance(edge, dict) and edge.get("kind") == "link"
+      and isinstance(edge.get("source"), str) and edge["source"] in ids
+      and isinstance(edge.get("target"), str) and edge["target"] in ids
+    ):
+      adjacency.setdefault(edge["source"], []).append(edge["target"])
+  reached: set[str] = set()
+  pending = ["index"] if "index" in ids else []
+  while pending:
+    node_id = pending.pop()
+    if node_id not in reached:
+      reached.add(node_id)
+      pending.extend(adjacency.get(node_id, ()))
+  return reached
+
+
 def _frontmatter(text: str) -> dict:
   if not text.startswith("---\n"):
     return {}
@@ -38,13 +82,6 @@ def _frontmatter(text: str) -> dict:
     else:
       result[key.strip()] = raw.strip("'\"")
   return result
-
-
-def _slug_for(path: Path, root: Path) -> str:
-  rel = path.relative_to(root).as_posix()
-  if rel == "index.md":
-    return "index"
-  return path.stem
 
 
 def _source_catalog(root: Path) -> tuple[dict[str, dict], dict[str, dict]]:
@@ -140,8 +177,8 @@ def build(root: Path, *, usage: dict[str, int] | None = None) -> dict:
       continue
     text = path.read_text(encoding="utf-8")
     fm = _frontmatter(text)
-    node_id = _slug_for(path, root)
     rel = path.relative_to(root).as_posix()
+    node_id = path.stem
     previous_path = paths_by_id.get(node_id)
     if previous_path is not None:
       problems.append({
@@ -209,17 +246,7 @@ def build(root: Path, *, usage: dict[str, int] | None = None) -> dict:
       if source != target and key not in seen:
         seen.add(key)
         edges.append({"source": source, "target": target, "kind": "link"})
-  adjacency: dict[str, list[str]] = {}
-  for edge in edges:
-    adjacency.setdefault(edge["source"], []).append(edge["target"])
-  reachable = set()
-  pending = ["index"] if "index" in ids else []
-  while pending:
-    node_id = pending.pop()
-    if node_id in reachable:
-      continue
-    reachable.add(node_id)
-    pending.extend(adjacency.get(node_id, ()))
+  reachable = reachable_from_root(edges, ids)
   for node in nodes:
     if node["id"] != "index" and node["id"] not in reachable:
       problems.append({"kind": "orphan", "severity": "error", "node": node["id"]})

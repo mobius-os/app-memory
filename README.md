@@ -28,19 +28,64 @@ Möbius will fetch the manifest, show you the requested permissions and schedule
 
 Memory reads `.ready` from shared storage, then reads `graph.json` and individual notes from that exact Git commit through Möbius’s confined shared-Git endpoint. The visible app is a read-only viewer; its scheduled job defaults to 05:30 and can be rescheduled from Memory’s Maintenance settings.
 
-On first install, the job publishes a complete deterministic seed graph before it starts the background-agent review. It then tries Möbius’s configured Background agents in order, files the facts agents saved with the `remember` tool, rebuilds `graph.json`, commits changed files, and appends a maintenance record under `shared/memory/app-state/update-log/`. The agents use confined text-only Claude and Codex adapters. Unchanged maintenance runs do not create commits.
+On first install, the job publishes a complete deterministic seed graph before it starts the background-agent review. It then tries Möbius’s configured Background agents in order, files the facts agents saved with the `remember` tool, rebuilds `graph.json`, commits changed files, and appends a record of the writer's work under `shared/memory/app-state/update-log/`. The agents use confined text-only Claude and Codex adapters. A night without writer work appends no writer record. Deterministic maintenance, including the graph rebuild, can still create a commit.
 
 The latest operational outcome is written atomically to `app-state/run-status.json`, with append-only history under `app-state/run-log/`. If no provider is usable, the run reports a degraded outcome and leaves the initial seed readable without proposed agent changes.
 
-Analysts cite short, closed-set source handles; trusted runner code expands them to canonical chat IDs before applying the same strict provenance check. A semantically invalid primary result is recorded with a safe rejection code and does not suppress a configured fallback. The runner rotates between recall audits, one chat's saved facts, and one map neighbourhood until its actual schedule window approaches, then publishes once. Saved facts stay queued until a successful run files them, so a failed night loses nothing.
+Analysts cite short, closed-set source handles; trusted runner code expands them to canonical chat IDs before applying the same strict provenance check. A semantically invalid primary result is recorded with a safe rejection code and does not suppress a configured fallback. The runner rotates between recall audits, one chat's saved facts, and one map neighbourhood until its actual schedule window approaches, then publishes once. A night with no saved facts, no lookups to check and no changed or newly used maps publishes without a model call. Saved facts stay queued until a successful run files them, so a failed night loses nothing.
 
 On upgrade from the retired generation-directory format, Memory validates the complete shape of every legacy generation, imports each one as a Git commit, puts the formerly published generation at the branch tip, atomically switches `.ready`, and then removes the redundant full-copy directory tree. If validation or import fails, the pointer and legacy copies remain untouched.
 
 The repository is `shared/memory/repository`. Standard Git history is available for inspection. To roll the published graph back without rewriting history, run `python3 memory_store.py rollback <commit>` from the installed Memory source; this creates a new commit with the selected historical tree and atomically advances `.ready`. Consolidation also refuses to demote a surviving, specifically filed node into the generated Unfiled fallback.
 
-Installing Memory also contributes a small system-prompt fragment and graph skill. Möbius captures installed system-app fragments once when a chat starts; that immutable chat prompt activates an app-local, prompt-scoped reader. The chat agent states what prior context it needs, a read-only background agent traverses the graph, and the result comes back with verified markdown file pointers. The graph is never injected wholesale. Installing or uninstalling Memory changes future chats, while an already-started chat retains the prompt it began with. Uninstalling also removes Memory's schedule while preserving the owner's shared Git repository for recovery/reinstall. The deterministic graph indexer and Git publisher are app-owned.
+Installing Memory also contributes a small system-prompt fragment and graph skill. Möbius captures installed system-app fragments once when a chat starts; that immutable chat prompt activates an app-local, prompt-scoped reader. The chat agent states what prior context it needs; Memory ranks notes with a disposable, in-memory Unicode full-text index of the pinned commit, a read-only background agent picks the relevant ones from the top 200 by title and description, and the result comes back with verified markdown file pointers. The graph is never injected wholesale. Installing or uninstalling Memory changes future chats, while an already-started chat retains the prompt it began with. Uninstalling also removes Memory's schedule while preserving the owner's shared Git repository for recovery/reinstall. The deterministic graph indexer and Git publisher are app-owned.
 
-That split keeps the responsibility clear: Memory reads, writes, and consolidates its graph without depending on another app.
+### Recall performance
+
+In a paired replay of the preceding keyword ranker on 40 audited lookups, a 200-note shortlist contained 89%
+of needed notes and the selector picked 78%, against 84% and 73% for a
+150-note shortlist. Precision against the replay's answer key was 56% for
+both. Median selector time went from about 8 to 10 seconds. Each variant
+ran once; the comparison does not separate sampling variance from shortlist
+effects. Historical walk results used a different graph and a key biased
+toward the walk, so they are not a controlled comparison.
+
+A separate replay of 289 audited lookups (predominantly English) compared
+shortlists only: the Unicode ranker found 87.3% of needed notes at 200, versus
+88.9% for the English-tuned version. Building and querying a disposable
+index of 530 notes took about 153 ms median on the test instance. Tests
+cover same-language matching in Bosnian, Spanish, Russian and Arabic.
+Cross-language matching is not provided by this lexical ranker.
+
+A separate eight-case final-selection replay compared the installed English-tuned
+reader with the proposed Unicode reader on the same questions, graph revisions,
+and selector guidance. Each arm ran once per case on the configured Claude
+default, alternating which ran first. Across 82 judged needed-note occurrences,
+the shortlists contained 80 versus 75; the final picks contained 75 versus 71
+needed notes and 30 versus 26 extras. Mean per-question recall was 94.3% versus
+90.9%; pooled precision was 71.4% versus 73.2%. Provider-reported tokens
+fell from 408,692 to 389,518 (4.7%). This small positive-case replay measures
+a tradeoff, not equivalent quality, general multilingual accuracy, or a billing
+guarantee. Labels came from audits of installed reads, not a blind human panel.
+
+Unicode word matching is not word segmentation for every writing system:
+a short term inside an uninterrupted Chinese or Japanese sentence can be
+missed. A trigram index would change short-term and accent matching, not
+just add segmentation. Keep language-specific and translated-query checks
+separate. An embedding service would have to respect the same revision,
+writer isolation, and access boundaries before it could supply candidates.
+
+**Reproducing the comparison.** `python3 memory_benchmark.py freeze` saves
+a private set of audited positive cases. `run 1 shortlist` (with the same
+script) measures candidate coverage without calling a model; `run 1 live`
+or `run 1 deep` also invokes the configured provider and can incur cost.
+Each run pins one published graph and keeps the case results local. Compare
+like readers, revisions, cases, guidance, and provider settings. A shortlist
+hit means the selector could have picked the note, not that it did. Failed
+calls and missing token receipts are not successful empty reads or measured
+zero tokens. Positive cases alone do not measure false positives on unrelated
+requests. The source tests use synthetic examples; do not commit a private
+replay set, note text, or run receipts.
 
 ## License
 

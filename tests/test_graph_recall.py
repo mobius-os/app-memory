@@ -1,403 +1,162 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 
+import pytest
+
+from memory_index import Candidate
+import memory_runner
 import memory_search
 from memory_text_provider import ProviderFailure, TextResult
 import memory_store
 
 
-def _revision():
-  nodes = []
-  bodies = {}
-
-  def add(node_id: str, path: str, body: str):
-    nodes.append({
-      "id": node_id,
-      "path": path,
-      "title": node_id.upper(),
-      "description": f"route to {node_id}",
-      "type": "moc" if path.startswith(("index", "mocs/")) else "note",
-    })
-    bodies[path] = body
-
-  add("index", "index.md", "- [[a]]\n- [[c]]\n- [[unused]]")
-  add("a", "mocs/a.md", "- [[b]]\n- [[a-two]]")
-  add("c", "mocs/c.md", "- [[c-one]]\n- [[c-two]]")
-  add("unused", "mocs/unused.md", "Nothing")
-  detail = "The complete detailed answer.\n" + ("full memory text " * 200)
-  add("b", "notes/b.md", detail)
-  add("a-two", "notes/a-two.md", "Second A detail")
-  add("c-one", "notes/c-one.md", "First C detail")
-  add("c-two", "notes/c-two.md", "Second C detail")
-  graph = {
-    "nodes": nodes,
-    "edges": [
-      {"kind": "link", "source": "index", "target": "a"},
-      {"kind": "link", "source": "index", "target": "c"},
-      {"kind": "link", "source": "index", "target": "unused"},
-      {"kind": "link", "source": "a", "target": "b"},
-      {"kind": "link", "source": "a", "target": "a-two"},
-      {"kind": "link", "source": "c", "target": "c-one"},
-      {"kind": "link", "source": "c", "target": "c-two"},
-    ],
-  }
-  bodies["graph.json"] = json.dumps(graph)
-  return bodies
+def _candidates(*ids: str) -> list[Candidate]:
+  return [
+    Candidate(node_id, f"notes/{node_id}.md", node_id.upper(), f"route to {node_id}")
+    for node_id in ids
+  ]
 
 
-def test_traversal_opens_per_parent_and_returns_only_selected_full_node(monkeypatch):
-  bodies = _revision()
-  monkeypatch.setattr(
-    memory_search,
-    "read_revision_file",
-    lambda _commit, path: bodies[path],
-  )
-  actions = iter([
-    {"finish": False, "expand": [{
-      "from": "index", "nodes": ["a", "c", "unused"],
-    }], "selected": []},
-    {"finish": False, "expand": [
-      {"from": "a", "nodes": ["b", "a-two"]},
-      {"from": "c", "nodes": ["c-one", "c-two"]},
-    ], "selected": []},
-    {"finish": True, "expand": [], "selected": ["b"]},
-  ])
+@pytest.fixture
+def shortlisted(monkeypatch):
+  """Stand in for the index so these tests exercise only the pick."""
+  found = _candidates("b", "a-two", "c-one", "c-two")
+  monkeypatch.setattr(memory_search, "shortlist", lambda _commit, _question: found)
+  monkeypatch.setattr(memory_search, "load_recall_guidance", lambda: None)
+  return found
 
-  result = memory_search.traverse(
+
+def test_pick_sees_only_summaries_and_returns_its_choice_as_a_catalogue(shortlisted):
+  prompts = []
+  result = memory_search.lookup(
     "What is the complete detailed answer?",
     "0" * 40,
-    text_call=lambda _prompt: json.dumps(next(actions)),
+    text_call=lambda prompt: prompts.append(prompt) or json.dumps({
+      "selected": ["b", "notes/a-two.md", "unknown", "b"],
+      "reason": "Both apply.",
+    }),
   )
 
-  assert [node.id for node in result.opened] == [
-    "index", "a", "c", "unused", "b", "a-two", "c-one", "c-two",
-  ]
-  assert [node.id for node in result.selected] == ["b"]
-  assert [decision["round"] for decision in result.decisions] == [1, 2, 3]
+  assert len(prompts) == 1
+  assert "b | B | route to b" in prompts[0]
+  assert "Missing a note the work needed is costlier" in prompts[0]
+  assert [item.id for item in result.selected] == ["b", "a-two"]
+  assert result.stop_reason == "selector_finished"
+  [decision] = result.decisions
+  assert decision["source"] == "model"
+  assert decision["selected"] == ["b", "a-two"]
+  assert decision["reason"] == "Both apply."
   recall = memory_search._answer(result)
-  assert recall.files == ("notes/b.md",)
-  assert bodies["notes/b.md"].rstrip() not in recall.answer
-  assert recall.notes[0]["excerpt"] == "route to b"
-  assert len(bodies["notes/b.md"]) > 900
+  assert recall.files == ("notes/b.md", "notes/a-two.md")
+  assert recall.notes[0] == {
+    "id": "b", "path": "notes/b.md", "title": "B", "excerpt": "route to b",
+  }
 
 
-def test_progressive_live_reader_applies_and_traces_nightly_guidance(
-  monkeypatch,
-):
-  bodies = _revision()
-  monkeypatch.setattr(
-    memory_search, "read_revision_file", lambda _commit, path: bodies[path],
+def test_trace_keeps_the_nightly_audit_shape(shortlisted):
+  result = memory_search.lookup(
+    "detail", "0" * 40,
+    text_call=lambda _prompt: json.dumps({"selected": ["c-one"]}),
   )
-  monkeypatch.setattr(memory_search, "load_recall_guidance", lambda: {
+  trace = result.trace()
+
+  assert trace["method"] == "search_pick"
+  assert trace["opened"] == [
+    {"id": item.id, "path": item.path, "rank": rank}
+    for rank, item in enumerate(shortlisted, 1)
+  ]
+  assert trace["selected"] == ["notes/c-one.md"]
+  assert trace["frontier_at_stop"] == []
+  # A missed note the selector was shown is a selection miss; the runner's
+  # override check still reads the final model decision against `opened`.
+  assert memory_runner._host_selection_override(trace, ["notes/c-one.md"]) is False
+  assert memory_runner._host_selection_override(trace, ["notes/b.md"]) is True
+
+
+def test_pick_applies_and_traces_nightly_guidance(shortlisted, monkeypatch):
+  guidance = {
     "schema": 1,
     "run_id": "night-1",
     "instruction": (
       "Reject title-word collisions unless the remembered fact can change "
       "the task decision."
     ),
-  })
+  }
+  monkeypatch.setattr(memory_search, "load_recall_guidance", lambda: guidance)
   prompts = []
-  actions = iter([
-    {"finish": False, "expand": [{"from": "index", "nodes": ["a"]}]},
-    {"finish": False, "expand": [{"from": "a", "nodes": ["b"]}]},
-    {"finish": True, "expand": [], "selected": ["b"],
-     "reason": "Material answer."},
-  ])
 
-  result = memory_search.traverse(
+  result = memory_search.lookup(
     "What is the complete detailed answer?",
     "0" * 40,
-    text_call=lambda prompt: prompts.append(prompt) or json.dumps(next(actions)),
+    text_call=lambda prompt: prompts.append(prompt) or '{"selected":["b"]}',
   )
 
-  assert "smallest sufficient subset" in prompts[0]
-  assert "no answer-note count target or cap" in prompts[0]
   assert "Reject title-word collisions" in prompts[0]
+  assert "there is no count target" in prompts[0]
   assert result.decisions[0]["selection_guidance"] == {
-    "run_id": "night-1",
-    "instruction": (
-      "Reject title-word collisions unless the remembered fact can change "
-      "the task decision."
-    ),
+    "run_id": "night-1", "instruction": guidance["instruction"],
   }
 
 
-def test_progressive_fallback_prefers_deepest_lexical_match(monkeypatch):
-  bodies = _revision()
-  monkeypatch.setattr(
-    memory_search, "read_revision_file", lambda _commit, path: bodies[path],
+def test_valid_empty_pick_is_not_padded(shortlisted):
+  result = memory_search.lookup(
+    "route b", "0" * 40,
+    text_call=lambda _prompt: '{"selected":[],"reason":"nothing applies"}',
   )
 
-  result = memory_search.traverse(
-    "route a-two",
-    "0" * 40,
-    text_call=lambda _prompt: "not json",
+  assert result.status == memory_search.RESULT_EMPTY
+  assert result.selected == ()
+  assert result.decisions[0]["source"] == "model"
+  assert memory_search._answer(result).status == memory_search.RESULT_EMPTY
+
+
+@pytest.mark.parametrize("reply", [
+  "not json", '{"selected":"b"}', '{"finish":true}', None,
+  '{"selected":["unknown","notes/other.md"]}', '{"selected":[false,7]}',
+])
+def test_invalid_pick_uses_lexical_choice_over_the_same_shortlist(shortlisted, reply):
+  result = memory_search.lookup(
+    "route a-two", "0" * 40, text_call=lambda _prompt: reply,
   )
 
-  assert [node.id for node in result.selected] == ["a-two"]
+  assert [item.id for item in result.selected] == ["a-two"]
   assert result.decisions[0]["source"] == "lexical_fallback"
+  assert result.stop_reason == "selector_unavailable"
 
 
-def test_broad_lexical_collision_stays_inside_host_context_ceiling(monkeypatch):
-  nodes = [{
-    "id": "index", "path": "index.md", "title": "Memory",
-    "description": "root", "type": "moc",
-  }]
-  edges = []
-  bodies = {
-    "index.md": "\n".join(
-      f"- [[n{index}]] — project preference" for index in range(100)
-    ),
-  }
-  for index in range(100):
-    node_id = f"n{index}"
-    path = f"notes/{node_id}.md"
-    nodes.append({
-      "id": node_id, "path": path, "title": f"Project preference {index}",
-      "description": "project preference", "type": "note",
-    })
-    edges.append({"kind": "link", "source": "index", "target": node_id})
-    bodies[path] = "project preference body " + ("x" * 10_000)
-  bodies["graph.json"] = json.dumps({"nodes": nodes, "edges": edges})
-  monkeypatch.setattr(
-    memory_search, "read_revision_file", lambda _commit, path: bodies[path],
-  )
-  prompts = []
+def test_no_provider_uses_lexical_choice_without_a_prompt(shortlisted):
+  result = memory_search.lookup("route c-two", "0" * 40, text_call=None)
 
-  result = memory_search.traverse(
-    "What are my project preferences?",
-    "0" * 40,
-    text_call=lambda prompt: prompts.append(prompt) or "not json",
-  )
-
-  assert result.stop_reason == "navigator_safety_limit"
-  assert len(result.opened) <= memory_search.MAX_OPENED_NODES
-  assert sum(len(node.content) for node in result.opened) <= (
-    memory_search.MAX_OPENED_CONTENT_CHARS
-  )
-  assert max(map(len, prompts)) < memory_search.MAX_OPENED_CONTENT_CHARS + 30_000
-  assert memory_search._answer(result).discovery_complete is False
+  assert [item.id for item in result.selected] == ["c-two"]
+  assert result.decisions[0]["attempts"] == []
 
 
-def test_progressive_reader_excludes_unreachable_nodes(monkeypatch):
-  bodies = _revision()
-  graph = json.loads(bodies["graph.json"])
-  graph["nodes"].append({
-    "id": "orphan", "path": "notes/orphan.md", "title": "Secret answer",
-    "description": "Must not be exposed", "type": "note",
-  })
-  bodies["graph.json"] = json.dumps(graph)
-  bodies["notes/orphan.md"] = "unreachable"
-  monkeypatch.setattr(
-    memory_search, "read_revision_file", lambda _commit, path: bodies[path],
-  )
-  prompt = []
+def test_empty_shortlist_is_an_empty_result_without_a_model_call(monkeypatch):
+  monkeypatch.setattr(memory_search, "shortlist", lambda _commit, _question: [])
+  monkeypatch.setattr(memory_search, "load_recall_guidance", lambda: None)
 
-  result = memory_search.traverse(
-    "secret answer", "0" * 40,
-    text_call=lambda value: prompt.append(value) or json.dumps({
-      "selected": ["orphan"],
-    }),
-  )
+  def never(_prompt):
+    raise AssertionError("the selector must not run without candidates")
 
-  assert "orphan" not in prompt[0]
-  assert result.selected == ()
+  result = memory_search.lookup("anything", "0" * 40, text_call=never)
+
+  assert result.status == memory_search.RESULT_EMPTY
+  assert result.stop_reason == "no_search_match"
+  assert result.decisions[0]["source"] == "search"
+  assert result.trace()["opened"] == []
 
 
-def test_progressive_reader_terminates_on_a_root_link_cycle(monkeypatch):
-  bodies = _revision()
-  graph = json.loads(bodies["graph.json"])
-  graph["nodes"] = [
-    node for node in graph["nodes"] if node["id"] in {"index", "a"}
-  ]
-  graph["edges"] = [
-    {"kind": "link", "source": "index", "target": "a"},
-    {"kind": "link", "source": "a", "target": "index"},
-  ]
-  bodies["graph.json"] = json.dumps(graph)
-  monkeypatch.setattr(
-    memory_search, "read_revision_file", lambda _commit, path: bodies[path],
-  )
-
-  result = memory_search.traverse(
-    "route a", "0" * 40, text_call=lambda _prompt: "not json",
-  )
-
-  assert [node.id for node in result.opened] == ["index", "a"]
-  assert [node.id for node in result.selected] == ["a"]
-  assert result.stop_reason == "navigator_finished"
-
-
-def test_navigator_can_select_opened_routing_nodes(monkeypatch):
-  bodies = _revision()
-  monkeypatch.setattr(
-    memory_search,
-    "read_revision_file",
-    lambda _commit, path: bodies[path],
-  )
-  actions = iter([
-    {
-      "finish": False,
-      "expand": [{"from": "index", "nodes": ["a"]}],
-      "selected": [],
-    },
-    {"finish": True, "expand": [], "selected": ["a"]},
-  ])
-  result = memory_search.traverse(
-    "route a",
-    "0" * 40,
-    text_call=lambda _prompt: json.dumps(next(actions)),
-  )
-  assert [node.id for node in result.opened] == ["index", "a"]
-  assert [node.id for node in result.selected] == ["a"]
-  assert result.rounds == 2
-
-
-def test_navigator_prompt_forbids_adjacent_nodes_as_empty_padding():
-  prompt = memory_search._navigator_prompt(
-    "specific lifecycle failure",
-    [],
-    [],
-  )
-  assert "specific claim or predicate" in prompt
-  assert "explicitly support every material" in prompt
-  assert "Never return a near-neighbor" in prompt
-  assert "`selected` MUST be empty" in prompt
-  assert "Confirmed absence is success" in prompt
-  assert "IDs mentioned only in `reason` are not expansions" in prompt
-  assert "a parent is not offered again" in prompt
-
-
-def test_navigator_prompt_carries_full_content_only_for_active_or_selected_nodes():
-  opened = [
-    memory_search.OpenedNode(
-      "index", "index.md", "Root", "Root route", "moc", 0, None,
-      "complete root body",
-    ),
-    memory_search.OpenedNode(
-      "topic", "mocs/topic.md", "Topic", "Topic route", "moc", 1,
-      "index", "complete topic body",
-    ),
-    memory_search.OpenedNode(
-      "answer", "notes/answer.md", "Answer", "Answer route", "note", 2,
-      "topic", "complete answer body",
-    ),
-  ]
-  prompt = memory_search._navigator_prompt(
-    "What matters?", opened, [],
-    active_ids={"answer"}, selected_ids={"topic"},
-  )
-  state = json.loads(prompt.split("STATE:\n", 1)[1])
-  by_id = {item["id"]: item for item in state["opened"]}
-
-  assert "content" not in by_id["index"]
-  assert by_id["topic"]["content"] == "complete topic body"
-  assert by_id["answer"]["content"] == "complete answer body"
-
-
-def test_guided_expansion_prunes_unselected_siblings_instead_of_revisiting_parent(
-  monkeypatch,
-):
-  bodies = _revision()
-  monkeypatch.setattr(
-    memory_search,
-    "read_revision_file",
-    lambda _commit, path: bodies[path],
-  )
-  actions = iter([
-    {"finish": False, "expand": [{"from": "index", "nodes": ["a"]}]},
-    {"finish": False, "expand": [{"from": "a", "nodes": ["b"]}]},
-    {"finish": True, "expand": [], "selected": ["b"]},
-  ])
-
-  result = memory_search.traverse(
-    "The first A detail",
-    "0" * 40,
-    text_call=lambda _prompt: json.dumps(next(actions)),
-  )
-
-  assert [node.id for node in result.opened] == ["index", "a", "b"]
-  assert [item["expanded"] for item in result.decisions[:2]] == [
-    [{"from": "index", "nodes": ["a"]}],
-    [{"from": "a", "nodes": ["b"]}],
-  ]
-  assert result.decisions[2]["active"] == ["b"]
-  assert any(
-    node["path"] == "notes/a-two.md"
-    for parent in result.frontier_at_stop
-    for node in parent["nodes"]
-  )
-
-
-def test_trace_records_unopened_frontier_when_navigator_stops(monkeypatch):
-  bodies = _revision()
-  monkeypatch.setattr(
-    memory_search,
-    "read_revision_file",
-    lambda _commit, path: bodies[path],
-  )
-  actions = iter([
-    {"finish": False, "expand": [{"from": "index", "nodes": ["a"]}]},
-    {"finish": False, "expand": [{"from": "a", "nodes": ["b"]}]},
-    {"finish": True, "expand": [], "selected": ["b"]},
-  ])
-
-  result = memory_search.traverse(
-    "The complete detailed answer",
-    "0" * 40,
-    text_call=lambda _prompt: json.dumps(next(actions)),
-  )
-
-  paths = {
-    node["path"]
-    for parent in result.frontier_at_stop
-    for node in parent["nodes"]
-  }
-  assert "notes/a-two.md" in paths
-  assert result.trace()["frontier_at_stop"] == list(result.frontier_at_stop)
-
-
-def test_valid_model_no_progress_preserves_intentional_empty_selection(monkeypatch):
-  bodies = _revision()
-  monkeypatch.setattr(
-    memory_search,
-    "read_revision_file",
-    lambda _commit, path: bodies[path],
-  )
-
-  result = memory_search.traverse(
-    "Is there a durable fact about a submarine?",
-    "0" * 40,
-    text_call=lambda _prompt: json.dumps({
-      "finish": False,
-      "expand": [],
-      "selected": [],
-      "reason": "No opened node states this and no relevant child remains.",
-    }),
-  )
-
-  assert result.stop_reason == "navigator_made_no_progress"
-  assert result.selected == ()
-  assert result.decisions[-1]["source"] == "model"
-
-
-def test_invalid_model_output_still_uses_lexical_fallback(monkeypatch):
-  bodies = _revision()
-  monkeypatch.setattr(
-    memory_search,
-    "read_revision_file",
-    lambda _commit, path: bodies[path],
-  )
-
-  result = memory_search.traverse(
-    "route a",
-    "0" * 40,
-    text_call=lambda _prompt: "not json",
-  )
-
-  assert result.selected
-  assert result.decisions[-1]["source"] == "lexical_fallback"
+def test_parse_pick_accepts_ids_or_paths_and_rejects_non_decisions():
+  candidates = _candidates("b", "a-two")
+  assert memory_search._parse_pick(
+    '```json\n{"selected":["notes/b.md"," a-two ","../../secret",7]}\n```',
+    candidates,
+  ) == ["b", "a-two"]
+  assert memory_search._parse_pick('{"selected":[]}', candidates) == []
+  for raw in (None, "", "[]", '{"selected":null}', '{"reason":"x"}'):
+    assert memory_search._parse_pick(raw, candidates) is None
 
 
 def test_live_reader_auto_fails_over_before_lexical_fallback(monkeypatch):
@@ -555,13 +314,15 @@ def test_retrieve_distinguishes_not_ready_from_a_graph_read_failure(monkeypatch)
     lambda: {"commit": "0" * 40},
   )
 
-  def fail_read(*_args, **_kwargs):
-    raise OSError("private internal detail")
+  for failure in (OSError("private internal detail"),
+                  sqlite3.DatabaseError("index unusable")):
+    def fail_read(*_args, _failure=failure, **_kwargs):
+      raise _failure
 
-  monkeypatch.setattr(memory_search, "traverse", fail_read)
-  read_failed = memory_search.retrieve("what did we decide")
-  assert read_failed.status == memory_search.RESULT_FAILED
-  assert read_failed.reason == memory_search.RESULT_REASON_READ_FAILED
+    monkeypatch.setattr(memory_search, "lookup", fail_read)
+    read_failed = memory_search.retrieve("what did we decide")
+    assert read_failed.status == memory_search.RESULT_FAILED
+    assert read_failed.reason == memory_search.RESULT_REASON_READ_FAILED
 
 
 def test_failed_receipt_exposes_only_a_safe_reason_enum():
@@ -665,3 +426,21 @@ def test_live_reader_retries_on_cli_default_when_reader_model_is_unavailable(
   assert first.text == second.text == '{"finish":true}'
   assert [attempt["outcome"] for attempt in first.attempts] == ["model_unavailable", "ok"]
   assert calls == [("claude", "haiku"), ("claude", None), ("claude", None)]
+
+def test_overlong_candidate_metadata_preserves_ids_and_marks_discovery_partial(monkeypatch):
+  candidates = [
+    Candidate(f"note-{i}", f"notes/note-{i}.md", "Project", "x" * 10_000)
+    for i in range(200)
+  ]
+  monkeypatch.setattr(memory_search, "shortlist", lambda *_args: candidates)
+  prompts = []
+  result = memory_search.lookup(
+    "project", "0" * 40,
+    text_call=lambda prompt: prompts.append(prompt) or '{"selected":["note-199"]}',
+    guidance_record={},
+  )
+
+  assert len(prompts[0].split("CANDIDATES", 1)[1]) < 160_100
+  assert "\nnote-199 | Project" in prompts[0]
+  assert memory_search._answer(result).files == ("notes/note-199.md",)
+  assert memory_search._answer(result).discovery_complete is False

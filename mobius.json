@@ -1,7 +1,7 @@
 {
   "id": "memory",
   "name": "Memory",
-  "version": "2.5.0",
+  "version": "2.5.1",
   "description": "Build and retrieve an optional graph of durable facts without injecting it into every chat.",
   "author": "mobius-os",
   "license": "MIT",
@@ -55,6 +55,7 @@
     "memory-core.md",
     "memory.md",
     "memory_search.py",
+    "memory_index.py",
     "memory_read.py",
     "remember.py",
     "memory_benchmark.py",
@@ -113,7 +114,7 @@
   "tools": [
     {
       "name": "search",
-      "description": "Search Memory for durable context about the partner (preferences, constraints, people, goals, projects, prior decisions and their impact) that could change this work. Describe the context needed and why, anchored to the relevant people, projects, or apps. Returns a catalogue of relevant notes and a lookup_id; open notes with Memory's read tool. Takes up to a few minutes.",
+      "description": "Search Memory for durable context about the partner (preferences, constraints, people, goals, projects, prior decisions and their impact) that could change this work. Describe the context needed and why, anchored to the relevant people, projects, or apps. Returns a catalogue of relevant notes and a lookup_id; open notes with Memory's read tool. Usually takes seconds; can take up to a few minutes.",
       "input_schema": {
         "type": "object",
         "properties": {
