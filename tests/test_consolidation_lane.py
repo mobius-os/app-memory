@@ -144,6 +144,7 @@ def _settle(staging: Path, *mocs: str, usage: dict | None = None) -> None:
     )
   memory_runner._mark_consolidated_through_publication(
     [f"mocs/{moc}.md" for moc in mocs],
+    graph=json.loads((staging / "graph.json").read_text()),
   )
 
 
@@ -360,6 +361,73 @@ def test_same_run_map_review_followup_does_not_become_pending_input(state, tmp_p
     ["mocs/people.md"], input_leads=[], graph=json.loads((staging / "graph.json").read_text()),
   )
   assert memory_runner._consolidation_candidates(staging, {}) == []
+
+
+def test_accepted_map_review_leads_reach_same_run_neighbors_as_standing(
+  state, tmp_path,
+):
+  from datetime import UTC, datetime
+
+  staging = tmp_path / "staging"
+  graph = _graph(staging, {
+    "people": ["alpha-fact"], "projects": ["beta-fact"], "tools": ["gamma-fact"],
+  })
+  _settle(staging, "people", "projects", "tools")
+  paths = ["mocs/people.md", "mocs/projects.md"]
+  lead = "Review beta-fact's cue"
+  reverse = "Review alpha-fact's cue"
+  tools_lead = "Review gamma-fact's cue"
+  origins = {paths[0]: [lead, tools_lead], paths[1]: [reverse]}
+  for path in paths:
+    memory_runner._record_consolidation_attempt(
+      path, offered_leads=memory_runner._consolidation_item(staging, path, {})["leads"],
+    )
+  log = state / "update-log"
+  log.mkdir()
+  (log / "2026-12-03.jsonl").write_text(json.dumps({
+    "timestamp": datetime.now(UTC).isoformat(),
+    "input_leads": [], "map_review_leads": origins,
+  }) + "\n")
+  memory_runner._mark_consolidated_through_publication(
+    paths, map_review_leads=origins, graph=graph,
+  )
+
+  assert memory_runner._consolidation_candidates(staging, {}) == []
+  assert memory_runner._consolidation_item(staging, paths[0], {})["leads"] == [reverse]
+  assert memory_runner._consolidation_item(staging, paths[1], {})["leads"] == [lead]
+  assert memory_runner._consolidation_item(staging, "mocs/tools.md", {})["leads"] == [tools_lead]
+  _settle(staging, "people", "projects", "tools")
+  assert all(
+    not memory_runner._consolidation_item(staging, path, {})["leads"]
+    for path in [*paths, "mocs/tools.md"]
+  )
+
+
+def test_identical_new_map_and_input_leads_survive_offered_text(state, tmp_path):
+  staging = tmp_path / "staging"
+  graph = _graph(staging, {"people": ["a"], "projects": ["b"]})
+  _settle(staging, "people", "projects")
+  lead = "Recheck b in projects"
+  path = "mocs/projects.md"
+  cursor = memory_runner._read_consolidation_cursor()
+  cursor["pending_review_leads"] = {path: [lead]}
+  memory_runner._write_consolidation_cursor(cursor)
+  item = memory_runner._consolidation_item(staging, path, {})
+  assert item["leads"] == [lead]
+  memory_runner._record_consolidation_attempt(path, offered_leads=item["leads"])
+  memory_runner._mark_consolidated_through_publication(
+    [path], map_review_leads={"mocs/people.md": [lead]}, graph=graph,
+  )
+  assert memory_runner._consolidation_item(staging, path, {})["leads"] == [lead]
+  _settle(staging, "projects")
+  assert memory_runner._consolidation_item(staging, path, {})["leads"] == []
+
+  memory_runner._record_consolidation_attempt(path, offered_leads=[lead])
+  memory_runner._mark_consolidated_through_publication(
+    [path], input_leads=[lead], graph=graph,
+  )
+  assert memory_runner._consolidation_candidates(staging, {}) == [path]
+  assert memory_runner._consolidation_item(staging, path, {})["leads"] == [lead]
 
 
 def test_a_lead_reaches_its_map_however_many_nights_pass_first(state, tmp_path):
@@ -1243,3 +1311,32 @@ def test_accepted_chat_lead_wakes_map_but_map_review_lead_waits_for_rotation(
   assert memory_runner._consolidation_candidates(staging, {}) == []
   item = memory_runner._consolidation_item(staging, "mocs/people.md", {})
   assert "STANDING (projects): check shared-fact in people." in item["leads"]
+
+
+def test_batch_result_keeps_only_accepted_map_review_origins(
+  state, monkeypatch, tmp_path,
+):
+  staging = tmp_path / "staging"
+  graph = _graph(staging, {"people": ["alpha-fact"], "projects": ["beta-fact"]})
+  leads = iter(["Recheck beta-fact", "Recheck alpha-fact"])
+
+  def proposal(_app_id, _staging, _batch, _audits, _providers, _deadline, **_kw):
+    return memory_runner.ProposalOutcome(
+      "ok", _reviewed({"followups": [next(leads)]}), "codex", "gpt-test", [],
+    )
+
+  monkeypatch.setattr(memory_runner, "_proposal", proposal)
+  monkeypatch.setattr(
+    memory_runner, "_apply_validated_proposal",
+    lambda _staging, value, **_kw: (value, [], [], graph),
+  )
+  result = memory_runner._consolidate_batches(
+    57, staging, graph, [], [], memory_runner.ProviderPool([]),
+  )
+
+  assert result.accepted_mocs == ["mocs/people.md", "mocs/projects.md"]
+  assert result.map_review_leads == {
+    "mocs/people.md": ["Recheck beta-fact"],
+    "mocs/projects.md": ["Recheck alpha-fact"],
+  }
+  assert result.input_leads == []

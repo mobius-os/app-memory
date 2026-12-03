@@ -18,16 +18,26 @@ MAX_DESCRIPTION_CHARS = 2_000
 
 def recall_nodes(graph: object) -> dict[str, dict]:
   """The node table shared by readers of a pinned graph or a writer snapshot."""
-  if not isinstance(graph, dict) or not isinstance(graph.get("nodes"), list) or not isinstance(graph.get("edges"), list):
+  if not isinstance(graph, dict) or not isinstance(graph.get("edges"), list):
     raise ValueError("invalid memory graph")
-  by_id = {
-    node["id"]: node for node in graph["nodes"]
+  nodes = graph.get("nodes")
+  if not isinstance(nodes, list):
+    raise ValueError("invalid memory graph")
+  # Check both names before indexing: a dict would hide a duplicate root.
+  roots = [
+    node for node in nodes if isinstance(node, dict)
+    and (node.get("id") == "index" or node.get("path") == "index.md")
+  ]
+  if not roots:
+    raise ValueError("memory graph has no root")
+  if (len(roots) != 1 or roots[0].get("id") != "index"
+      or roots[0].get("path") != "index.md" or roots[0].get("type") not in ("index", "moc", None)):
+    raise ValueError("invalid memory graph root")
+  return {
+    node["id"]: node for node in nodes
     if isinstance(node, dict) and isinstance(node.get("id"), str)
     and isinstance(node.get("path"), str)
   }
-  if "index" not in by_id:
-    raise ValueError("memory graph has no root")
-  return by_id
 
 
 def reachable_from_root(edges: list[dict], ids: set[str]) -> set[str]:

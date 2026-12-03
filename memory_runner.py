@@ -204,6 +204,7 @@ class BatchConsolidation:
   consolidation_batch_count: int = 0
   # Leads the writer wrote while filing saved facts or judging lookups.
   input_leads: list[str] = field(default_factory=list)
+  map_review_leads: dict[str, list[str]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -1472,13 +1473,13 @@ def _record_consolidation_attempt(
 
 def _mark_consolidated_through_publication(
   moc_paths: list[str], *, input_leads: list[str] | None = None,
-  graph: dict | None = None,
+  map_review_leads: dict[str, list[str]] | None = None, graph: dict | None = None,
 ) -> None:
   """Move consolidated maps' attempt and review times past this run's log.
 
   The run's follow-ups are written at publication, after each map's item. A
-  map's own follow-ups are not new leads for it. Input leads from other
-  items in this run were not visible to its review, so carry those once.
+  map's own follow-ups are not new leads for it. Leads emitted by other
+  accepted items in this run were not visible to its review, so carry them.
   """
   if not moc_paths:
     return
@@ -1504,16 +1505,27 @@ def _mark_consolidated_through_publication(
     backlog = [
       *((lead, True) for lead in pending.pop(path, [])),
       *((lead, False) for lead in review_pending.pop(path, [])),
-      *_lead_backlog(ids, progress.get(path, ""), attempted.get(path, ""), records),
-      *((lead, True) for lead in _matching_leads(input_leads or [], ids)),
+      *_lead_backlog(ids, progress.get(path, ""), attempted.get(path, ""), records,
+                     moc_path=path),
     ]
     remaining: dict[str, bool] = {}
     for lead, wakes in backlog:
       if lead not in delivered:
         remaining[lead] = remaining.get(lead, False) or wakes
+    # Do not acknowledge a fresh emission merely because identical older text
+    # happened to be in this item's prompt.
+    for lead in _matching_leads(input_leads or [], ids):
+      remaining[lead] = True
+    for origin, leads in (map_review_leads or {}).items():
+      if origin != path:
+        for lead in _matching_leads(leads, ids):
+          remaining.setdefault(lead, False)
     if remaining:
       pending[path] = [lead for lead, wakes in remaining.items() if wakes]
       review_pending[path] = [lead for lead, wakes in remaining.items() if not wakes]
+    else:
+      pending.pop(path, None)
+      review_pending.pop(path, None)
     attempted[path] = now
     reviewed[path] = now
   _write_consolidation_cursor({
@@ -1635,6 +1647,7 @@ def _consolidation_candidates(
       since=progress.get(moc_path, ""),
       new_input_only=True,
       records=log_records,
+      moc_path=moc_path,
     ))
     # A proposal accepted in staging can still fail to publish. Neither its
     # fingerprint nor its attempt timestamp proves the review landed.
@@ -1703,7 +1716,8 @@ def _consolidation_log_records(since: str) -> list[tuple[str, dict]]:
   recent = files[-3:]
   return [
     (path.stem, {key: record[key] for key in
-                 ("timestamp", "input_leads", "followups", "writer_self_reviews") if key in record})
+                 ("timestamp", "input_leads", "map_review_leads", "followups",
+                  "writer_self_reviews") if key in record})
     for path in files if path.stem >= since[:10] or path in recent
     for record in read_jsonl(path)
   ]
@@ -1712,6 +1726,7 @@ def _consolidation_log_records(since: str) -> list[tuple[str, dict]]:
 def _lead_backlog(
   ids: list[str], since: str, until: str = "",
   records: list[tuple[str, dict]] | None = None,
+  *, moc_path: str = "",
 ) -> list[tuple[str, bool]]:
   """Oldest-first matching leads; bool marks input that may wake a map."""
   if not any(ids):
@@ -1732,9 +1747,19 @@ def _lead_backlog(
     else:
       input_texts = _lead_texts(record.get("followups"), record.get("writer_self_reviews"))
     inputs = _matching_leads(input_texts, ids)
-    all_texts = _matching_leads(
-      _lead_texts(record.get("followups"), record.get("writer_self_reviews")), ids,
-    )
+    origins = record.get("map_review_leads")
+    if isinstance(origins, dict):
+      # Modern logs retain origin; a map never consumes its own review.
+      all_texts = _matching_leads([
+        *input_texts,
+        *(text for origin, leads in origins.items() if origin != moc_path
+          for text in (leads if isinstance(leads, list) else [])
+          if isinstance(text, str)),
+      ], ids)
+    else:
+      all_texts = _matching_leads(
+        _lead_texts(record.get("followups"), record.get("writer_self_reviews")), ids,
+      )
     for lead in dict.fromkeys([*all_texts, *inputs]):
       found[lead] = found.get(lead, False) or lead in inputs
   return list(found.items())
@@ -1742,11 +1767,12 @@ def _lead_backlog(
 
 def _consolidation_leads(
   ids: list[str], since: str = "", *, new_input_only: bool = False,
-  records: list[tuple[str, dict]] | None = None,
+  records: list[tuple[str, dict]] | None = None, moc_path: str = "",
 ) -> list[str]:
   """Bound the offered window, without discarding the older overflow."""
   return [
-    lead for lead, wakes in _lead_backlog(ids, since, records=records)
+    lead for lead, wakes in _lead_backlog(ids, since, records=records,
+                                         moc_path=moc_path)
     if not new_input_only or wakes
   ][:_MAX_CONSOLIDATION_LEADS]
 
@@ -1827,6 +1853,7 @@ def _consolidation_item(
       *((pending_review if isinstance(pending_review, dict) else {}).get(moc_path, [])),
       *_consolidation_leads(
         [moc_id, *member_ids], since=_review_progress().get(moc_path, ""),
+        moc_path=moc_path,
       ),
     ]))[:_MAX_CONSOLIDATION_LEADS],
     "member_usage": {
@@ -3621,6 +3648,7 @@ def _append_update_log(
   *,
   consolidated_mocs: list[str] | None = None,
   input_leads: list[str] | None = None,
+  map_review_leads: dict[str, list[str]] | None = None,
 ) -> None:
   STATE.mkdir(parents=True, exist_ok=True)
   path = STATE / "update-log" / f"{datetime.now(UTC).date().isoformat()}.jsonl"
@@ -3643,6 +3671,7 @@ def _append_update_log(
     # Leads written while filing saved facts or judging lookups; only these
     # make the maps they name due.
     "input_leads": list(dict.fromkeys(input_leads or []))[:100],
+    "map_review_leads": map_review_leads or {},
     "counts": {
       "nodes": len(graph.get("nodes") or []),
       "edges": len(graph.get("edges") or []),
@@ -4119,6 +4148,7 @@ def _consolidate_batches(
   remaining_mocs = _consolidation_candidates(staging, usage)
   accepted_mocs: list[str] = []
   input_leads: list[str] = []
+  map_review_leads: dict[str, list[str]] = {}
   proposals: list[dict] = []
   provider_outcomes: list[ProposalOutcome] = []
   changed: list[str] = []
@@ -4288,6 +4318,9 @@ def _consolidate_batches(
       remaining_chats = _without_chats(remaining_chats, batch)
     elif moc_path is not None:
       accepted_mocs.append(moc_path)
+      map_review_leads.setdefault(moc_path, []).extend(_lead_texts(
+        proposal.get("followups"), [proposal.get("self_review")],
+      ))
       _record_consolidation_fingerprint(staging, moc_path, usage)
 
   return BatchConsolidation(
@@ -4310,6 +4343,7 @@ def _consolidate_batches(
     rejected_moc_count=rejected["consolidate"],
     consolidation_batch_count=batches["consolidate"],
     input_leads=input_leads,
+    map_review_leads=map_review_leads,
   )
 
 
@@ -4802,10 +4836,12 @@ async def run() -> int:
           recall_guidance_status,
           consolidated_mocs=list(consolidation.accepted_mocs),
           input_leads=consolidation.input_leads,
+          map_review_leads=consolidation.map_review_leads,
         )
         _mark_consolidated_through_publication(
           list(consolidation.accepted_mocs),
           input_leads=consolidation.input_leads, graph=graph,
+          map_review_leads=consolidation.map_review_leads,
         )
       _record_recall_audits(
         run_id,

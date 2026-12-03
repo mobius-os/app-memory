@@ -190,3 +190,28 @@ def test_live_reader_distinguishes_broken_root_from_no_matches(memory, monkeypat
   answer = search.retrieve_at("unmatchedword", broken, {})
   assert (answer.status, answer.reason) == (search.RESULT_FAILED, search.RESULT_REASON_READ_FAILED)
   assert search.retrieve_at("unmatchedword", good, {}).status == search.RESULT_EMPTY
+
+@pytest.mark.parametrize("roots", [
+  [("index", "notes/index.md", "moc")],
+  [("index", "index.md", "note")],
+  [("other", "index.md", "moc")],
+  [("index", "index.md", "moc"), ("index", "notes/index.md", "note")],
+  [("index", "notes/index.md", "note"), ("index", "index.md", "moc")],
+  [("index", "index.md", "moc"), ("alias", "index.md", "moc")],
+  [("index", "index.md", "moc")] * 2,
+])
+def test_substitute_and_ambiguous_roots_cannot_route_recall(memory, roots, monkeypatch):
+  store, index, search = memory
+  _publish(store)
+  staging = store.REPOSITORY
+  path = staging / "graph.json"
+  graph = json.loads(path.read_text())
+  graph["nodes"] = [
+    {"id": key, "path": source, "type": kind} for key, source, kind in roots
+  ] + [node for node in graph["nodes"] if node["id"] != "index"]
+  path.write_text(json.dumps(graph))
+  with pytest.raises(ValueError, match="root"):
+    index.shortlist_worktree(staging, ["tea"])
+  commit = store.publish(staging)["commit"]
+  monkeypatch.setattr(search, "_live_text_call", lambda: None)
+  assert search.retrieve_at("tea", commit, {}).reason == search.RESULT_REASON_READ_FAILED
