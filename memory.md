@@ -224,7 +224,10 @@ publishes without a writer call. Each item includes the selected members’ note
 bodies and usage records, plus bounded leads since the last successful review, so
 merging, superseding, and retiring remain possible. Input leads written by
 other items in the same run as a map review are carried to that map's next
-review once; publication clears them only after a successful review. Each
+review once. Publication acknowledges only leads actually offered in a
+successful review; overflow from both earlier logs and the pending queue waits
+for another bounded prompt. Standing map-review leads remain available for a
+later review but do not wake neighboring maps. Each
 proposal is transactional: if it would demote a specifically routed node into Unfiled,
 only that proposal is rolled back and its source remains queued. A rejected
 item is deferred to a later night; the lane continues, and stops for the night

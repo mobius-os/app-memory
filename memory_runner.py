@@ -1443,6 +1443,7 @@ def _previously_omitted_members(moc_path: str) -> list[str]:
 
 def _record_consolidation_attempt(
   moc_path: str, *, omitted: list[str] | None = None,
+  offered_leads: list[str] | None = None,
 ) -> None:
   cursor = _read_consolidation_cursor()
   attempted = _load_consolidation_cursor()
@@ -1451,6 +1452,9 @@ def _record_consolidation_attempt(
   # Keep the last known progress before this attempt can overwrite it.
   reviewed.setdefault(moc_path, attempted.get(moc_path, ""))
   attempted[moc_path] = datetime.now(UTC).isoformat()
+  offered = cursor.get("offered_leads")
+  offered = dict(offered) if isinstance(offered, dict) else {}
+  offered[moc_path] = list(offered_leads or [])
   omitted_by_moc = cursor.get("omitted")
   if not isinstance(omitted_by_moc, dict):
     omitted_by_moc = {}
@@ -1462,7 +1466,7 @@ def _record_consolidation_attempt(
     omitted_by_moc.pop(moc_path, None)
   _write_consolidation_cursor({
     **cursor, "schema": 1, "attempted": attempted, "omitted": omitted_by_moc,
-    "reviewed": reviewed,
+    "reviewed": reviewed, "offered_leads": offered,
   })
 
 
@@ -1480,23 +1484,42 @@ def _mark_consolidated_through_publication(
     return
   cursor = _read_consolidation_cursor()
   attempted = _load_consolidation_cursor()
+  progress = _review_progress()
   reviewed = cursor.get("reviewed")
   reviewed = dict(reviewed) if isinstance(reviewed, dict) else {}
   pending = cursor.get("pending_input_leads")
   pending = dict(pending) if isinstance(pending, dict) else {}
-  members = _members_by_map(graph) if graph and input_leads else {}
+  review_pending = cursor.get("pending_review_leads")
+  review_pending = dict(review_pending) if isinstance(review_pending, dict) else {}
+  offered = cursor.get("offered_leads")
+  offered = dict(offered) if isinstance(offered, dict) else {}
+  members = _members_by_map(graph) if graph else {}
+  records = _consolidation_log_records(min(progress.get(path, "") for path in moc_paths))
   now = datetime.now(UTC).isoformat()
-  attempted.update({path: now for path in moc_paths})
-  reviewed.update({path: now for path in moc_paths})
   for path in moc_paths:
     ids = [Path(path).stem, *(Path(member).stem for member in members.get(path, []))]
-    unread = pending.pop(path, [])[_MAX_CONSOLIDATION_LEADS:]
-    matching = list(dict.fromkeys([*unread, *_matching_leads(input_leads or [], ids)]))
-    if matching:
-      pending[path] = matching
+    delivered = set(offered.pop(path, []))
+    # Only the actual prompt window is acknowledged. Older log leads outside
+    # it survive the timestamp advance, just like same-run input leads.
+    backlog = [
+      *((lead, True) for lead in pending.pop(path, [])),
+      *((lead, False) for lead in review_pending.pop(path, [])),
+      *_lead_backlog(ids, progress.get(path, ""), attempted.get(path, ""), records),
+      *((lead, True) for lead in _matching_leads(input_leads or [], ids)),
+    ]
+    remaining: dict[str, bool] = {}
+    for lead, wakes in backlog:
+      if lead not in delivered:
+        remaining[lead] = remaining.get(lead, False) or wakes
+    if remaining:
+      pending[path] = [lead for lead, wakes in remaining.items() if wakes]
+      review_pending[path] = [lead for lead, wakes in remaining.items() if not wakes]
+    attempted[path] = now
+    reviewed[path] = now
   _write_consolidation_cursor({
     **cursor, "attempted": attempted, "reviewed": reviewed,
-    "pending_input_leads": pending,
+    "pending_input_leads": pending, "pending_review_leads": review_pending,
+    "offered_leads": offered,
   })
 
 
@@ -1595,11 +1618,15 @@ def _consolidation_candidates(
   omitted = omitted if isinstance(omitted, dict) else {}
   pending = cursor.get("pending_input_leads")
   pending = pending if isinstance(pending, dict) else {}
+  maps = _map_members(staging)
+  if not maps:
+    return []
+  log_records = _consolidation_log_records(min(progress.get(path, "") for path in maps))
   # A flag can be cleared only from an item that holds the flagged node.
   flagged = {str(item.get("path") or "") for item in _maintenance_flags(staging)}
   due: list[str] = []
   idle: list[str] = []
-  for moc_path, members in _map_members(staging).items():
+  for moc_path, members in maps.items():
     changed = fingerprints.get(moc_path) != _map_fingerprint(
       staging, moc_path, members,
     )
@@ -1607,6 +1634,7 @@ def _consolidation_candidates(
       [Path(moc_path).stem, *(Path(path).stem for path in members)],
       since=progress.get(moc_path, ""),
       new_input_only=True,
+      records=log_records,
     ))
     # A proposal accepted in staging can still fail to publish. Neither its
     # fingerprint nor its attempt timestamp proves the review landed.
@@ -1665,50 +1693,62 @@ def _matching_leads(texts: list[str], ids: list[str]) -> list[str]:
   ))
 
 
-def _consolidation_leads(
-  ids: list[str], since: str = "", *, new_input_only: bool = False,
-) -> list[str]:
-  """Return Memory's own recent follow-ups and experiments naming these nodes.
-
-  `since` keeps only leads written after that time, so a lead the writer has
-  already seen is not handed back again. `new_input_only` excludes leads
-  written by map review itself when deciding what is due. Every log since
-  the last successful review is read so a deferred map does not lose its leads.
-
-  The writer records what it could not finish or wanted to test. Feeding those
-  leads back into the neighborhood they concern closes that loop inside Memory;
-  they are data for judgment, not instructions.
-  """
-  if not any(ids):
-    return []
+def _consolidation_log_records(since: str) -> list[tuple[str, dict]]:
+  """Read the update log once for all maps in a scheduling/publication pass."""
   try:
     files = sorted((STATE / "update-log").glob("*.jsonl"))
   except OSError:
     return []
+  # Skip settled history; keep the most recent files for legacy log naming.
   recent = files[-3:]
-  if since:
-    files = [
-      path for path in files
-      if path in recent or path.stem >= since[:10]
-    ]
-  leads: list[str] = []
-  for path in reversed(files):
-    for record in reversed(read_jsonl(path)):
-      if since and str(record.get("timestamp") or "") <= since:
-        continue
-      if new_input_only and isinstance(record.get("input_leads"), list):
-        # Records written before input leads were kept wake as they did.
-        texts = [item for item in record["input_leads"] if isinstance(item, str)]
-      else:
-        texts = _lead_texts(
-          record.get("followups"), record.get("writer_self_reviews"),
-        )
-      for snippet in _matching_leads(texts, ids):
-        if snippet not in leads:
-          leads.append(snippet)
-          if new_input_only or len(leads) >= _MAX_CONSOLIDATION_LEADS:
-            return leads
-  return leads
+  return [
+    (path.stem, {key: record[key] for key in
+                 ("timestamp", "input_leads", "followups", "writer_self_reviews") if key in record})
+    for path in files if path.stem >= since[:10] or path in recent
+    for record in read_jsonl(path)
+  ]
+
+
+def _lead_backlog(
+  ids: list[str], since: str, until: str = "",
+  records: list[tuple[str, dict]] | None = None,
+) -> list[tuple[str, bool]]:
+  """Oldest-first matching leads; bool marks input that may wake a map."""
+  if not any(ids):
+    return []
+  records = _consolidation_log_records(since) if records is None else records
+  found: dict[str, bool] = {}
+  for day, record in records:
+    timestamp = record.get("timestamp")
+    # Legacy records lack sub-day order. Treat their whole log day as the
+    # boundary; old days remain visible, then settle after a published review.
+    if since and (timestamp <= since if isinstance(timestamp, str) else day <= since[:10]):
+      continue
+    if until and (timestamp > until if isinstance(timestamp, str) else day > until[:10]):
+      continue
+    input_texts = record.get("input_leads")
+    if isinstance(input_texts, list):
+      input_texts = [text for text in input_texts if isinstance(text, str)]
+    else:
+      input_texts = _lead_texts(record.get("followups"), record.get("writer_self_reviews"))
+    inputs = _matching_leads(input_texts, ids)
+    all_texts = _matching_leads(
+      _lead_texts(record.get("followups"), record.get("writer_self_reviews")), ids,
+    )
+    for lead in dict.fromkeys([*all_texts, *inputs]):
+      found[lead] = found.get(lead, False) or lead in inputs
+  return list(found.items())
+
+
+def _consolidation_leads(
+  ids: list[str], since: str = "", *, new_input_only: bool = False,
+  records: list[tuple[str, dict]] | None = None,
+) -> list[str]:
+  """Bound the offered window, without discarding the older overflow."""
+  return [
+    lead for lead, wakes in _lead_backlog(ids, since, records=records)
+    if not new_input_only or wakes
+  ][:_MAX_CONSOLIDATION_LEADS]
 
 
 def _consolidation_item(
@@ -1770,6 +1810,9 @@ def _consolidation_item(
   except (OSError, UnicodeError):
     moc_text = ""
   member_ids = [Path(path).stem for path in members]
+  cursor = _read_consolidation_cursor()
+  pending_input = cursor.get("pending_input_leads")
+  pending_review = cursor.get("pending_review_leads")
   return {
     "moc": {
       "path": moc_path,
@@ -1780,7 +1823,8 @@ def _consolidation_item(
     "member_paths": [item["path"] for item in note_contents],
     "omitted_member_paths": omitted,
     "leads": list(dict.fromkeys([
-      *_read_consolidation_cursor().get("pending_input_leads", {}).get(moc_path, []),
+      *((pending_input if isinstance(pending_input, dict) else {}).get(moc_path, [])),
+      *((pending_review if isinstance(pending_review, dict) else {}).get(moc_path, [])),
       *_consolidation_leads(
         [moc_id, *member_ids], since=_review_progress().get(moc_path, ""),
       ),
@@ -4135,6 +4179,7 @@ def _consolidate_batches(
       _record_consolidation_attempt(
         moc_path,
         omitted=(consolidation or {}).get("omitted_member_paths"),
+        offered_leads=(consolidation or {}).get("leads"),
       )
       if consolidation is None:
         continue

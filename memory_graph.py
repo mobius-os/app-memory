@@ -16,6 +16,20 @@ _SOURCE_ID = re.compile(r"^[0-9a-f]{32}$")
 MAX_DESCRIPTION_CHARS = 2_000
 
 
+def recall_nodes(graph: object) -> dict[str, dict]:
+  """The node table shared by readers of a pinned graph or a writer snapshot."""
+  if not isinstance(graph, dict) or not isinstance(graph.get("nodes"), list) or not isinstance(graph.get("edges"), list):
+    raise ValueError("invalid memory graph")
+  by_id = {
+    node["id"]: node for node in graph["nodes"]
+    if isinstance(node, dict) and isinstance(node.get("id"), str)
+    and isinstance(node.get("path"), str)
+  }
+  if "index" not in by_id:
+    raise ValueError("memory graph has no root")
+  return by_id
+
+
 def reachable_from_root(edges: list[dict], ids: set[str]) -> set[str]:
   """The root and every node linked from it, including via cyclic maps."""
   adjacency: dict[str, list[str]] = {}

@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from itertools import zip_longest
 from pathlib import Path
 
-from memory_graph import reachable_from_root
+from memory_graph import reachable_from_root, recall_nodes
 
 
 # The selector's input list, not a target for returned notes.
@@ -104,18 +104,12 @@ def _documents(commit: str) -> dict[str, _Document]:
 
 def _documents_from(graph: object, files: dict[str, str]) -> dict[str, _Document]:
   """Every note's searchable text from one graph and its map and note files."""
-  nodes = graph.get("nodes") if isinstance(graph, dict) else None
-  edges = graph.get("edges") if isinstance(graph, dict) else None
-  if not isinstance(nodes, list) or not isinstance(edges, list):
-    raise ValueError("invalid memory graph")
-  ids = {node["id"] for node in nodes
-         if isinstance(node, dict) and isinstance(node.get("id"), str)}
-  reachable = reachable_from_root(edges, ids)
+  by_id = recall_nodes(graph)
+  reachable = reachable_from_root(graph["edges"], set(by_id))
   notes = {
-    node["id"]: node for node in nodes
-    if isinstance(node, dict) and isinstance(node.get("id"), str)
-    and isinstance(node.get("path"), str) and node.get("type") != "moc"
-    and node["id"] in reachable and node["id"] == Path(node["path"]).stem
+    node_id: node for node_id, node in by_id.items()
+    if node.get("type") != "moc" and node_id in reachable
+    and node_id == Path(node["path"]).stem
     and node["path"].startswith("notes/") and node["path"] in files
   }
   cues: dict[str, list[str]] = {node_id: [] for node_id in notes}

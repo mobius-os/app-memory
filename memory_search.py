@@ -17,6 +17,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Callable
 
+from memory_graph import recall_nodes
 from memory_index import Candidate, format_candidates, query_terms, shortlist
 from memory_store import (
   RECALL_EXECUTION_RETENTION_SECONDS,
@@ -182,26 +183,6 @@ def _prepare_request(question: str, chat_id: str) -> RecallRequest:
     invocation_fingerprint=fingerprint,
     lookup_id=fingerprint or secrets.token_hex(32),
   )
-
-
-class RevisionGraph:
-  """The validated node table of one pinned commit's graph.json."""
-
-  def __init__(self, commit: str, graph: dict):
-    self.commit = commit
-    nodes = graph.get("nodes") if isinstance(graph, dict) else None
-    edges = graph.get("edges") if isinstance(graph, dict) else None
-    if not isinstance(nodes, list) or not isinstance(edges, list):
-      raise ValueError("invalid memory graph")
-    self.by_id = {
-      str(node.get("id")): node
-      for node in nodes
-      if isinstance(node, dict)
-      and isinstance(node.get("id"), str)
-      and isinstance(node.get("path"), str)
-    }
-    if "index" not in self.by_id:
-      raise ValueError("memory graph has no root")
 
 
 # Chosen on the audited lookup set: it favours not missing a useful note while
@@ -571,9 +552,7 @@ def deep_replay_batch(
   `{"selected": [paths], "reason": str}` per question, or None where the
   provider gave no usable answer, plus the provider attempts.
   """
-  graph = RevisionGraph(
-    commit, json.loads(read_revision_file(commit, "graph.json")),
-  )
+  by_id = recall_nodes(json.loads(read_revision_file(commit, "graph.json")))
   notes = sorted(
     (
       {
@@ -581,7 +560,7 @@ def deep_replay_batch(
         "title": str(node.get("title") or node["id"]),
         "description": str(node.get("description") or ""),
       }
-      for node in graph.by_id.values() if node.get("type") != "moc"
+      for node in by_id.values() if node.get("type") != "moc"
     ),
     key=lambda note: note["id"],
   )
@@ -602,9 +581,9 @@ def deep_replay_batch(
       continue
     results.append({
       "selected": list(dict.fromkeys(
-        graph.by_id[node_id]["path"] for node_id in item["selected"]
-        if isinstance(node_id, str) and node_id in graph.by_id
-        and graph.by_id[node_id].get("type") != "moc"
+        by_id[node_id]["path"] for node_id in item["selected"]
+        if isinstance(node_id, str) and node_id in by_id
+        and by_id[node_id].get("type") != "moc"
       )),
       "reason": re.sub(r"\s+", " ", str(item.get("reason") or "")).strip()[:500],
     })
@@ -661,10 +640,7 @@ def _cached_result(
   ):
     return None
   try:
-    graph = RevisionGraph(
-      request.commit,
-      json.loads(read_revision_file(request.commit, "graph.json")),
-    )
+    by_id = recall_nodes(json.loads(read_revision_file(request.commit, "graph.json")))
     clean_candidates = []
     seen: set[str] = set()
     for candidate in candidates:
@@ -674,21 +650,21 @@ def _cached_result(
         return None
       if (
         not isinstance(node_id, str)
-        or node_id not in graph.by_id
-        or path != graph.by_id[node_id].get("path")
+        or node_id not in by_id
+        or path != by_id[node_id].get("path")
       ):
         # Crash-window repair traces historically retained paths, not graph
         # ids. A filename stem is only a hint: resolve the unique owning node
         # from the pinned graph rather than assuming id == stem.
         matches = [
-          candidate_id for candidate_id, metadata in graph.by_id.items()
+          candidate_id for candidate_id, metadata in by_id.items()
           if metadata.get("path") == path
         ]
         if len(matches) != 1:
           return None
         node_id = matches[0]
       seen.add(path)
-      metadata = graph.by_id[node_id]
+      metadata = by_id[node_id]
       clean_candidates.append({
         "id": node_id,
         "path": path,

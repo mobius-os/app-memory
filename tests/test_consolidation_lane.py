@@ -135,7 +135,10 @@ def _shared_graph(staging: Path) -> None:
 def _settle(staging: Path, *mocs: str, usage: dict | None = None) -> None:
   """Record maps as the writer left them after an accepted consolidation."""
   for moc in mocs:
-    memory_runner._record_consolidation_attempt(f"mocs/{moc}.md")
+    path = f"mocs/{moc}.md"
+    memory_runner._record_consolidation_attempt(
+      path, offered_leads=memory_runner._consolidation_item(staging, path, {})["leads"],
+    )
     memory_runner._record_consolidation_fingerprint(
       staging, f"mocs/{moc}.md", usage or {},
     )
@@ -269,6 +272,80 @@ def test_same_run_input_leads_over_one_prompt_window_are_not_acknowledged_early(
     assert memory_runner._consolidation_candidates(staging, {}) == [path]
     assert memory_runner._consolidation_item(staging, path, {})["leads"] == [lead]
     _settle(staging, "people")
+  assert memory_runner._consolidation_candidates(staging, {}) == []
+
+
+def test_prior_log_input_overflow_survives_each_published_review(state, tmp_path):
+  staging = tmp_path / "staging"
+  _shared_graph(staging)
+  _settle(staging, "people", "projects")
+  path = "mocs/people.md"
+  leads = [f"Input {number} revisit b" for number in range(21)]
+  _publish_followups(state, leads, consolidated=[], input_leads=leads)
+
+  for start in (0, 20):
+    offered = memory_runner._consolidation_item(staging, path, {})["leads"]
+    assert offered == leads[start:start + 20]
+    assert memory_runner._consolidation_candidates(staging, {}) == [path]
+    memory_runner._record_consolidation_attempt(path, offered_leads=offered)
+    memory_runner._mark_consolidated_through_publication(
+      [path], graph=json.loads((staging / "graph.json").read_text()),
+    )
+  assert memory_runner._consolidation_candidates(staging, {}) == []
+  assert memory_runner._consolidation_item(staging, path, {})["leads"] == []
+
+
+def test_mixed_pending_and_prior_log_leads_dedup_without_waking_standing_neighbors(
+  state, tmp_path, monkeypatch,
+):
+  staging = tmp_path / "staging"
+  _shared_graph(staging)
+  _settle(staging, "people", "projects")
+  path = "mocs/people.md"
+  monkeypatch.setattr(memory_runner, "_MAX_CONSOLIDATION_LEADS", 2)
+  cursor = memory_runner._read_consolidation_cursor()
+  cursor["pending_input_leads"] = {path: ["Pending revisit b"]}
+  memory_runner._write_consolidation_cursor(cursor)
+  log = state / "update-log"
+  log.mkdir()
+  (log / "2026-12-03.jsonl").write_text(json.dumps({
+    "timestamp": "2026-12-03T00:00:00+00:00",
+    "input_leads": ["Pending revisit b", "Log revisit b", "Last revisit b"],
+    "followups": ["Pending revisit b", "Log revisit b", "Last revisit b",
+                  "STANDING (projects): c stays separate"],
+  }) + "\n")
+  _reviewed_long_ago("people")
+  _reviewed_long_ago("projects")
+
+  for expected in (["Pending revisit b", "Log revisit b"], ["Last revisit b"]):
+    item = memory_runner._consolidation_item(staging, path, {})
+    assert item["leads"] == expected
+    memory_runner._record_consolidation_attempt(path, offered_leads=item["leads"])
+    memory_runner._mark_consolidated_through_publication(
+      [path], graph=json.loads((staging / "graph.json").read_text()),
+    )
+  assert memory_runner._consolidation_candidates(staging, {}) == []
+  assert "STANDING (projects): c stays separate" in memory_runner._consolidation_item(staging, "mocs/projects.md", {})["leads"]
+
+
+def test_legacy_log_without_timestamp_settles_after_publication(state, tmp_path):
+  staging = tmp_path / "staging"
+  _shared_graph(staging)
+  _settle(staging, "people", "projects")
+  _reviewed_long_ago("people")
+  log = state / "update-log"
+  log.mkdir()
+  (log / "2026-10-01.jsonl").write_text(json.dumps({
+    "followups": ["Legacy revisit b"],
+  }) + "\n")
+  path = "mocs/people.md"
+  assert memory_runner._consolidation_candidates(staging, {}) == [path]
+  item = memory_runner._consolidation_item(staging, path, {})
+  assert item["leads"] == ["Legacy revisit b"]
+  memory_runner._record_consolidation_attempt(path, offered_leads=item["leads"])
+  memory_runner._mark_consolidated_through_publication(
+    [path], graph=json.loads((staging / "graph.json").read_text()),
+  )
   assert memory_runner._consolidation_candidates(staging, {}) == []
 
 

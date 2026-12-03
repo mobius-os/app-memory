@@ -174,3 +174,19 @@ def test_writer_shortlist_gives_separate_facts_a_turn_before_the_cutoff(memory):
   assert len(combined) == 2
   assert combined[0].id.startswith("route-")
   assert combined[1].id == "tea"
+
+
+def test_live_reader_distinguishes_broken_root_from_no_matches(memory, monkeypatch):
+  store, index, search = memory
+  good = _publish(store)["commit"]
+  monkeypatch.setattr(search, "_live_text_call", lambda: None)
+  assert search.retrieve_at("unmatchedword", good, {}).status == search.RESULT_EMPTY
+
+  staging = store.REPOSITORY
+  (staging / "graph.json").write_text(json.dumps({"nodes": [], "edges": []}))
+  with pytest.raises(ValueError, match="no root"):
+    index.shortlist_worktree(staging, ["unmatchedword"])
+  broken = store.publish(staging)["commit"]
+  answer = search.retrieve_at("unmatchedword", broken, {})
+  assert (answer.status, answer.reason) == (search.RESULT_FAILED, search.RESULT_REASON_READ_FAILED)
+  assert search.retrieve_at("unmatchedword", good, {}).status == search.RESULT_EMPTY
