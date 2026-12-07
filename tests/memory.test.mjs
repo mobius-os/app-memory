@@ -435,7 +435,10 @@ test('buildLocalGraphData returns a depth-limited neighborhood', () => {
 
 test('screen labels keep global graph selective at low zoom', () => {
   assert.equal(shouldShowScreenLabel({ id: 'hub', type: 'moc' }, 0.2, 0, { mode: 'global', compact: true }), true)
-  assert.equal(shouldShowScreenLabel({ id: 'hub', type: 'moc' }, 0.2, 1, { mode: 'global', compact: true }), false)
+  // Topic names may all show once zoom reaches the readable floor: the
+  // renderer drops any label that would overlap another.
+  assert.equal(shouldShowScreenLabel({ id: 'hub', type: 'moc' }, 0.2, 1, { mode: 'global', compact: true }), true)
+  assert.equal(shouldShowScreenLabel({ id: 'hub', type: 'moc' }, 0.15, 1, { mode: 'global', compact: true }), false)
   assert.equal(shouldShowScreenLabel({ id: 'plain' }, 0.89, 0, { mode: 'global' }), false)
   assert.equal(shouldShowScreenLabel({ id: 'plain' }, 1.1, 5, { mode: 'global' }), true)
   assert.equal(shouldShowScreenLabel({ id: 'plain' }, 1.1, 6, { mode: 'global' }), false)

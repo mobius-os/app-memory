@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { Moon, MemoryWriteSm, Pulse, Trash } from '@openai/apps-sdk-ui/components/Icon'
+import { Moon, MemoryWriteSm, Pulse, Trash, Warning } from '@openai/apps-sdk-ui/components/Icon'
+import { runProblem } from './overview.js'
 
 // What Memory is doing and whether it works: the last nightly run, the notes it
 // changed, the facts chats saved for tonight, and how well live recall matched
@@ -76,7 +77,7 @@ function Meter({ value, label, detail }) {
   )
 }
 
-export function ActivityView({ store, graph, colorForNode, onOpenNode }) {
+export function ActivityView({ store, graph, colorForNode, onOpenNode, onOpenSettings }) {
   const captures = useShared(store, 'app-state/captures.jsonl', parseLines) || []
   const run = useShared(store, 'app-state/run-status.json', JSON.parse)
   const stats = useShared(store, 'app-state/recall-stats.json', JSON.parse)
@@ -88,6 +89,7 @@ export function ActivityView({ store, graph, colorForNode, onOpenNode }) {
   }, [graph])
 
   const published = run?.status === 'published'
+  const problem = runProblem(run)
   const learned = published
     ? (run.changed_paths || []).filter((path) => path.startsWith('notes/'))
       .map((path) => byPath.get(path)).filter(Boolean)
@@ -111,6 +113,17 @@ export function ActivityView({ store, graph, colorForNode, onOpenNode }) {
               {when(run.finished_at || run.started_at)}
               {duration != null && run.status !== 'running' && ` · took ${duration} min`}
             </p>
+          )}
+          {problem && (
+            <div className="mg-act-problem" role="status">
+              <Warning aria-hidden="true" />
+              <div>
+                <p>{problem}</p>
+                {onOpenSettings && (run?.attempted_agents || []).some((a) => a.skipped_reason === 'provider_unavailable') && (
+                  <button type="button" onClick={onOpenSettings}>Choose background models</button>
+                )}
+              </div>
+            </div>
           )}
           {published && (
             <div className="mg-act-stats">
