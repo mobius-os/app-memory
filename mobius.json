@@ -126,11 +126,12 @@
         "required": [
           "query"
         ]
-      }
+      },
+      "always_load": true
     },
     {
       "name": "read",
-      "description": "Continue a Memory lookup: page its catalogue (selection \"catalog\") or read full notes (selection \"all\" or a list of catalogue ids). Repeat with the returned cursor until complete.",
+      "description": "Continue a Memory lookup. Read every catalogue page with Memory's `read` tool (selection \"catalog\", the returned cursor) before deciding which candidates to open; catalogue descriptions are for choosing, not evidence. Then read every useful candidate in full (selection \"all\" or a list of catalogue ids, cursor \"start\"). If a page returns a next cursor, repeat `read` with the exact same lookup id and selection and that cursor until complete is true; never repeat `search` merely because a catalogue or body continues. Use only fully delivered bodies in reasoning and discard off-topic nodes. If the search said discovery is incomplete, treat results as partial.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -165,7 +166,7 @@
     {
       "name": "remember",
       "routine": true,
-      "description": "Save one self-contained fact a future chat would want to know. Memory's nightly writer checks it against this chat before filing it.",
+      "description": "Save one self-contained fact a future chat would want to know; Memory's nightly writer checks it against this chat before filing it. Lead with the fact, then why it holds and how a future agent should apply it. Use absolute dates and keep the exact details a later question could turn on: amounts, counts, names, places, links and identifiers (\"an $800 handbag from Saks\", not \"luxury purchases\"). Chat text is testimony, not proof: record what the partner said, decided or accepted, not what an agent proposed, and mark a claimed success (\"booked the table\") unconfirmed unless the partner confirmed it. Keep the partner's own scope and confidence: \"asked for a plan before editing the Reflection app\" is not \"always wants plans first\". A general statement about themselves (\"I don't eat pork\") is saved at that general scope, with the task as context; one choice is only evidence, widened only when they say so or it recurs. Save both corrections and quiet confirmations of a non-obvious choice. A technical point qualifies only as a stable, cross-cutting invariant about how work affects the partner, never how a screen or code path behaves; when asked to remember something the code records, save what was surprising about it. Save sensitive details only when the partner shared them to be used, and no judgments of the partner that would not help the work. When something changes (a move, a new job, a new count), save the new value with its date and what it replaces.",
       "input_schema": {
         "type": "object",
         "properties": {
