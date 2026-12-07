@@ -64,15 +64,15 @@ export const CSS = `
   .mg-hint-touch { display: inline; }
 }
 .mg-settings-icon { display: none; }
-.mg-svg-graph { display: block; user-select: none; -webkit-user-select: none; }
-.mg-svg-node {
-  cursor: pointer;
-  transition: opacity 180ms cubic-bezier(0.22,1,0.36,1);
+.mg-graph-canvas {
+  display: block;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  outline: none;
 }
-.mg-svg-node-focus { opacity: 0; pointer-events: none; }
-.mg-svg-node:focus { outline: none; }
-.mg-svg-node:focus-visible .mg-svg-node-focus { opacity: 1; }
-.mg-svg-label { transition: opacity 180ms cubic-bezier(0.22,1,0.36,1); }
+.mg-graph-canvas:focus-visible { box-shadow: inset 0 0 0 2px var(--focus-edge); }
 .mg-graph-controls {
   position: absolute;
   right: 12px;
@@ -913,7 +913,7 @@ export const CSS = `
 /* mobius-ui:ReducedMotion v1 — keep in sync; library candidate. Diverge below the marker only. */
 @media (prefers-reduced-motion: reduce) {
   .mg-orbit, .mg-star, .mg-pulse, .mg-skel, .mg-panel, .mg-scrim, .mg-star-hub, .mg-settings-deck, .mg-settings-backdrop { animation: none !important; }
-  .mg-svg-node, .mg-svg-label, .mg-legend-chevron { transition: none !important; }
+  .mg-legend-chevron { transition: none !important; }
 }
 /* /mobius-ui:ReducedMotion */
 
