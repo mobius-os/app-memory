@@ -185,6 +185,7 @@ test('manifest activates Memory only through a system prompt contribution', () =
   assert.equal('job_authority' in manifest.permissions, false)
   assert.equal(manifest.schedule.initialize_on_install, true)
   assert.equal(manifest.embeds_agent, false)
+  assert.equal(manifest.tools.find((tool) => tool.name === 'search').always_load, true)
   for (const file of [
     'memory-core.md', 'memory.md', 'memory_search.py', 'memory_index.py', 'memory_read.py', 'memory_runner.py',
     'memory_store.py', 'memory_graph.py', 'memory_text_provider.py',
