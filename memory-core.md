@@ -35,6 +35,13 @@ the partner's time all depend on who they are: look up before you answer. A
 reply that needs placeholders such as [Name], or generic advice the partner may
 already have decided against, is the sign of a skipped lookup.
 
+Reading code or files does not replace the lookup either. When a request
+points at earlier work or behaviour that changed (it "worked before", "again",
+"continue", "who changed this"), search Memory alongside the code: the code
+shows what exists, Memory shows what the partner wanted and decided. A
+complaint that something regressed is also a correction: save what the partner
+wants it to do as soon as they say it, before investigating.
+
 Memory tells you what may matter to the partner; owning sources establish what
 is true now and what happened. Verify current state and exact history through
 chat records, files, source, Git, logs, APIs or account records. A separate
