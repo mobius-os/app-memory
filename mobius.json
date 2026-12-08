@@ -73,6 +73,7 @@
     "storage.js",
     "graph/render.jsx",
     "graph/viewport.mjs",
+    "graph/simulation.mjs",
     "ui/Th.jsx",
     "ui/MemoryList.jsx",
     "ui/EmptyConstellation.jsx",

@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { bundleModule } from './test-deps.mjs'
 import { canReorderAgentSlots, reorderAgentSlots } from '../ui/backgroundAgentOrder.js'
+import { createSimulation, graphSignature } from '../graph/simulation.mjs'
 
 mkdirSync(new URL('./.build/', import.meta.url), { recursive: true })
 
@@ -62,7 +63,6 @@ const {
   computeRendererFitTransform,
   layoutRendererGraphData,
   normalizeRendererGraphData,
-  rendererLayoutBudget,
   shouldShowScreenLabel,
   renderWikiLinks,
   nodeRadius,
@@ -524,15 +524,68 @@ test('SVG graph layout is deterministic, finite, and does not mutate input', () 
   }
 })
 
-test('large SVG graph layout has bounded work instead of quadratic repulsion', () => {
-  const nodeCount = 1200
-  const budget = rendererLayoutBudget(nodeCount, 'global')
+test('graph layout separates topics: members sit nearer their own topic than any other', () => {
+  const topics = ['alpha', 'beta', 'gamma', 'delta']
+  const nodes = []
+  const links = []
+  for (const topic of topics) {
+    nodes.push({ id: topic, title: topic, type: 'moc' })
+    for (let i = 0; i < 40; i += 1) {
+      const id = `${topic}-${i}`
+      nodes.push({ id, title: id, type: 'note', mocs: [topic] })
+      links.push({ source: id, target: topic, kind: 'moc' })
+      if (i) links.push({ source: id, target: `${topic}-${i - 1}`, kind: 'link' })
+    }
+  }
+  // Cross-topic links that would collapse a naive layout into one ball.
+  for (let i = 0; i < 40; i += 3) {
+    links.push({ source: `alpha-${i}`, target: `beta-${i}`, kind: 'link' })
+    links.push({ source: `gamma-${i}`, target: `delta-${i}`, kind: 'link' })
+    links.push({ source: `beta-${i}`, target: `gamma-${(i + 7) % 40}`, kind: 'link' })
+  }
+  const out = layoutRendererGraphData({ nodes, links }, 960, 640, { mode: 'global' })
+  const centroid = (topic) => {
+    const members = out.nodes.filter((node) => (node.mocs?.[0] || node.id) === topic)
+    return {
+      x: members.reduce((sum, node) => sum + node.x, 0) / members.length,
+      y: members.reduce((sum, node) => sum + node.y, 0) / members.length,
+    }
+  }
+  const centers = Object.fromEntries(topics.map((topic) => [topic, centroid(topic)]))
+  let nearestOwn = 0
+  for (const node of out.nodes) {
+    const own = node.mocs?.[0] || node.id
+    const distance = (topic) => Math.hypot(node.x - centers[topic].x, node.y - centers[topic].y)
+    if (topics.every((topic) => topic === own || distance(own) < distance(topic))) nearestOwn += 1
+  }
+  assert.ok(nearestOwn / out.nodes.length > 0.97, `only ${nearestOwn}/${out.nodes.length} nodes sit with their topic`)
+})
 
-  assert.equal(budget.exactRepulsion, false)
-  assert.ok(budget.iterations >= 36)
-  assert.ok(budget.iterations < 130)
-  assert.ok(budget.peerSpan <= 48)
-  assert.ok(budget.pairCount <= nodeCount * 48)
+test('graph layout scales to large graphs and reuses cached positions', () => {
+  const nodes = Array.from({ length: 1500 }, (_, index) => ({
+    id: `n${index}`,
+    type: index % 100 === 0 ? 'moc' : 'note',
+    mocs: index % 100 === 0 ? [] : [`n${Math.floor(index / 100) * 100}`],
+  }))
+  const links = nodes.slice(1).map((node, index) => ({ source: node.id, target: `n${index}`, kind: 'link' }))
+  const started = performance.now()
+  const graph = normalizeRendererGraphData({ nodes, links })
+  const sim = createSimulation(graph.nodes, graph.links, { mode: 'global' })
+  sim.tick(20)
+  const perTick = (performance.now() - started) / 20
+  assert.ok(perTick < 60, `tick took ${perTick.toFixed(1)}ms`)
+
+  sim.run(400)
+  const cached = sim.positions()
+  const warm = createSimulation(normalizeRendererGraphData({ nodes, links }).nodes, graph.links, { mode: 'global', cached })
+  assert.equal(warm.alpha, 0, 'an unchanged graph starts settled from the cache')
+  assert.equal(warm.nodes[7].x, cached.get('n7').x)
+
+  const grown = normalizeRendererGraphData({ nodes: [...nodes, { id: 'new', mocs: ['n0'] }], links })
+  const partial = createSimulation(grown.nodes, grown.links, { mode: 'global', cached })
+  assert.ok(partial.alpha > 0 && partial.alpha < 0.5, 'a new note warm-starts instead of a full re-layout')
+  assert.equal(graphSignature(graph.nodes, graph.links), graphSignature(warm.nodes, graph.links))
+  assert.notEqual(graphSignature(graph.nodes, graph.links), graphSignature(grown.nodes, grown.links))
 })
 
 test('graph normalization drops duplicate ids and their ambiguous links', () => {
@@ -552,19 +605,20 @@ test('graph normalization drops duplicate ids and their ambiguous links', () => 
   assert.equal(graph.links.length, 1)
 })
 
-test('graph renderer uses accessible SVG without global runtime script loading', () => {
+test('graph renderer draws on an accessible canvas without global runtime script loading', () => {
   const source = readFileSync(new URL('../graph/render.jsx', import.meta.url), 'utf8')
   const entry = readFileSync(new URL('../index.jsx', import.meta.url), 'utf8')
   const constants = readFileSync(new URL('../constants.js', import.meta.url), 'utf8')
 
-  assert.match(source, /<svg/)
-  assert.match(source, /role="button"/)
-  assert.match(source, /aria-pressed=\{isSelected\}/)
-  assert.match(source, /event\.key === 'Enter'/)
+  assert.match(source, /<canvas/)
+  assert.match(source, /role="application"/)
+  assert.match(source, /aria-live="polite"/)
+  assert.match(source, /key === 'Enter'/)
+  assert.match(source, /key === 'Escape'/)
   assert.match(source, /Retry graph/)
   assert.match(source, /signal\?\.\('error', \{\s*phase: 'graph_layout'/)
   assert.match(source, /requestAnimationFrame/)
-  assert.match(source, /radius \+ 22 \/ scale/)
+  assert.match(source, /onVisibilityChange/)
   assert.doesNotMatch(source, /PIXI|WebGL|loadScriptOnce/)
   assert.doesNotMatch(entry, /graphRuntime|loadScriptOnce|D3_URL|PIXI_URL/)
   assert.doesNotMatch(constants, /d3@|pixi\.js@/)
