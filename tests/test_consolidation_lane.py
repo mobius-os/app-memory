@@ -797,8 +797,14 @@ def test_member_rotation_keeps_waiting_order_when_members_change(state, tmp_path
   ]
 
 
+@pytest.mark.parametrize("rejection_code", [
+  "topology_regression",
+  # Defects found while applying a batch reject that item, not the night.
+  "contextual_link_requires_map_rewrite",
+  "routing_document_too_large",
+])
 def test_lanes_rotate_and_a_rejected_item_defers_without_blocking(
-  state, monkeypatch, tmp_path,
+  state, monkeypatch, tmp_path, rejection_code,
 ):
   staging = tmp_path / "staging"
   graph = _graph(staging, {"projects": ["a"], "people": ["b"]})
@@ -825,7 +831,7 @@ def test_lanes_rotate_and_a_rejected_item_defers_without_blocking(
     applied += 1
     if applied == 2:  # the first chat item
       raise memory_runner.ProposalValidationError(
-        "topology_regression", "would demote a routed node",
+        rejection_code, "would demote a routed node",
       )
     return value, [], [], graph
 
@@ -853,7 +859,7 @@ def test_lanes_rotate_and_a_rejected_item_defers_without_blocking(
   assert result.consolidation_batch_count == 2
   # The whole audit history is read once per run, not once per map.
   assert usage_reads == [1]
-  assert result.deferred_reason == "topology_regression"
+  assert result.deferred_reason == rejection_code
   cursor = json.loads((state / "consolidation-cursor.json").read_text())
   assert set(cursor["attempted"]) == {"mocs/people.md", "mocs/projects.md"}
 

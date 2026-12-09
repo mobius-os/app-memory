@@ -185,6 +185,10 @@ test('manifest activates Memory only through a system prompt contribution', () =
   assert.equal('job_authority' in manifest.permissions, false)
   assert.equal(manifest.schedule.initialize_on_install, true)
   assert.equal(manifest.embeds_agent, false)
+  // A search result is only usable through read, so both load together.
+  for (const name of ['search', 'read']) {
+    assert.equal(manifest.tools.find((tool) => tool.name === name).always_load, true)
+  }
   for (const file of [
     'memory-core.md', 'memory.md', 'memory_search.py', 'memory_index.py', 'memory_read.py', 'memory_runner.py',
     'memory_store.py', 'memory_graph.py', 'memory_text_provider.py',
@@ -221,9 +225,12 @@ test('reader returns a bounded catalogue then verified pinned body pages', () =>
   assert.match(expander, /read_revision_file\(commit, note\["path"\]/)
   assert.match(expander, /byte_start/)
   assert.match(expander, /next_cursor/)
-  assert.match(corePrompt, /Read every catalogue page with Memory's `read`[\s\S]*?before\s+deciding/)
-  assert.match(corePrompt, /repeat `read` with the exact same lookup\s+id and selection and that cursor/)
-  assert.match(corePrompt, /never repeat `search` merely because a catalogue or body/)
+  // Paging guidance travels with the read tool, so it loads when the tool is used.
+  const readTool = manifest.tools.find((tool) => tool.name === 'read').description
+  assert.match(corePrompt, /`read` tool \(`memory_read`\); its\s+description explains paging/)
+  assert.match(readTool, /Read every catalogue page with Memory's `read`[\s\S]*?before\s+deciding/)
+  assert.match(readTool, /repeat `read` with the exact same lookup\s+id and selection and that cursor/)
+  assert.match(readTool, /never repeat `search` merely because a catalogue or body/)
   assert.match(corePrompt, /Never start the same search again while it is still running/)
   assert.match(provider, /"--tools", ""/)
   assert.match(provider, /"--sandbox", "read-only"/)
