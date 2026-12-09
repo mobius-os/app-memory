@@ -12,7 +12,7 @@
 // Only App lives here: it owns top-level graph/note state, persistence wiring,
 // shell navigation state, and mounts the graph, list, and note-panel UI.
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
-import { ArrowLeft, ChevronDown, Pulse, SettingsCog } from '@openai/apps-sdk-ui/components/Icon'
+import { ArrowLeft, ChevronDown, Pulse, SettingsCog, X } from '@openai/apps-sdk-ui/components/Icon'
 import { NOTE_BASE, PALETTE, S } from './constants.js'
 import { CSS } from './theme.js'
 import { makeSharedMemoryStore } from './storage.js'
@@ -132,12 +132,19 @@ function isKnownAgentProvider(provider) {
 }
 
 export default function App({ appId, token }) {
+  const nav = window.mobius?.nav;
+  const [startLocation] = useState(() => (
+    typeof nav?.setLocation === 'function' ? nav.location : null
+  ));
   const [graph, setGraph] = useState(null);
   const [usageCounts, setUsageCounts] = useState({});
   const [revision, setRevision] = useState(null);
   const [status, setStatus] = useState('loading'); // loading | ready | empty | error
   const [errMsg, setErrMsg] = useState('');
-  const [view, setView] = useState('graph'); // graph | list | activity
+  const [view, setView] = useState(() => {
+    const saved = startLocation?.view;
+    return ['graph', 'list', 'activity'].includes(saved) ? saved : 'graph';
+  });
   // The gesture hint teaches the graph once; the first touch retires it.
   const [graphTouched, setGraphTouched] = useState(false);
   const [selected, setSelected] = useState(null); // node object
@@ -155,8 +162,12 @@ export default function App({ appId, token }) {
   const [legendOpen, setLegendOpen] = useState(() => (
     typeof window === 'undefined' || window.matchMedia('(min-width: 720px)').matches
   ));
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsSection, setSettingsSection] = useState('schedule');
+  const [settingsOpen, setSettingsOpen] = useState(() => (
+    startLocation?.settings === 'schedule' || startLocation?.settings === 'agents'
+  ));
+  const [settingsSection, setSettingsSection] = useState(() => (
+    startLocation?.settings === 'agents' ? 'agents' : 'schedule'
+  ));
   const [scheduleStatus, setScheduleStatus] = useState('idle'); // idle | loading | ready | error
   const [scheduleCron, setScheduleCron] = useState('30 5 * * *');
   const [scheduleTime, setScheduleTime] = useState('05:30');
@@ -848,19 +859,25 @@ export default function App({ appId, token }) {
     }
   }, [appId, authHeaders]);
 
+  // Restore the open section, not any unsaved settings values.
   useEffect(() => {
-    if (!settingsOpen || scheduleStatus !== 'idle') return;
-    loadSchedule();
-  }, [settingsOpen, scheduleStatus, loadSchedule]);
+    nav?.setLocation?.({ view, settings: settingsOpen ? settingsSection : null });
+  }, [nav, view, settingsOpen, settingsSection]);
 
   useEffect(() => {
-    if (!settingsOpen || agentStatus !== 'idle') return;
+    if (!settingsOpen || settingsSection !== 'schedule' || scheduleStatus !== 'idle') return;
+    loadSchedule();
+  }, [settingsOpen, settingsSection, scheduleStatus, loadSchedule]);
+
+  useEffect(() => {
+    if (!settingsOpen || settingsSection !== 'agents' || agentStatus !== 'idle') return;
     loadAgentSettings();
-  }, [settingsOpen, agentStatus, loadAgentSettings]);
+  }, [settingsOpen, settingsSection, agentStatus, loadAgentSettings]);
 
   useEffect(() => {
     if (!settingsOpen) return undefined;
-    settingsCloseRef.current?.focus();
+    const opener = document.activeElement;
+    settingsCloseRef.current?.focus({ preventScroll: true });
     const onKey = (event) => {
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -888,7 +905,9 @@ export default function App({ appId, token }) {
     window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('keydown', onKey);
-      window.requestAnimationFrame(() => settingsButtonRef.current?.focus());
+      window.requestAnimationFrame(() => {
+        (opener?.isConnected && opener !== document.body ? opener : settingsButtonRef.current)?.focus({ preventScroll: true });
+      });
     };
   }, [settingsOpen]);
 
@@ -1284,7 +1303,6 @@ export default function App({ appId, token }) {
           >
             <header className="mg-settings-head">
               <div>
-                <div className="mg-settings-kicker">Memory control</div>
                 <h2 id="mg-settings-title">Memory settings</h2>
                 <p>Choose when Memory reviews and which background agents it uses.</p>
               </div>
@@ -1295,37 +1313,46 @@ export default function App({ appId, token }) {
                 onClick={() => setSettingsOpen(false)}
                 aria-label="Close settings"
               >
-                ×
+                <X aria-hidden="true" />
               </button>
             </header>
 
             <div className="mg-settings-layout">
-              <nav className="mg-settings-nav" aria-label="Memory settings sections">
+              <nav className="mg-settings-nav" role="tablist" aria-label="Memory settings sections">
                 {[
-                  ['schedule', 'Schedule', 'When nightly review runs'],
-                  ['agents', 'Background agents', 'Models and priority'],
-                ].map(([key, label, hint]) => (
+                  ['schedule', 'Schedule'],
+                  ['agents', 'Background agents'],
+                ].map(([key, label]) => (
                   <button
                     key={key}
                     type="button"
                     className={`mg-settings-nav-item${settingsSection === key ? ' is-active' : ''}`}
                     onClick={() => setSettingsSection(key)}
-                    aria-current={settingsSection === key ? 'page' : undefined}
+                    onKeyDown={(event) => {
+                      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+                      event.preventDefault();
+                      const next = event.key === 'Home' ? 'schedule' : event.key === 'End' ? 'agents'
+                        : key === 'schedule' ? 'agents' : 'schedule';
+                      setSettingsSection(next);
+                      document.getElementById(`mg-settings-tab-${next}`)?.focus({ preventScroll: true });
+                    }}
+                    id={`mg-settings-tab-${key}`}
+                    role="tab"
+                    tabIndex={settingsSection === key ? 0 : -1}
+                    aria-controls="mg-settings-panel"
+                    aria-selected={settingsSection === key}
                   >
-                    <span>{label}</span>
-                    <small>{hint}</small>
+                    {label}
                   </button>
                 ))}
               </nav>
 
-              <div className="mg-settings-content mg-scroll">
+              <div key={settingsSection} className="mg-settings-content mg-scroll" role="tabpanel"
+                id="mg-settings-panel" aria-labelledby={`mg-settings-tab-${settingsSection}`} tabIndex={0}>
                 {settingsSection === 'schedule' && (
                   <div className="mg-settings-section">
                     <div className="mg-section-intro">
-                      <div>
-                        <div className="mg-settings-kicker">Nightly maintenance</div>
-                        <h3>Choose a quiet review time</h3>
-                      </div>
+                      <h3>Daily review</h3>
                       <p>Memory reviews recent learning and recall quality once each day.</p>
                     </div>
                     {scheduleStatus === 'idle' || scheduleStatus === 'loading' ? (
@@ -1333,49 +1360,44 @@ export default function App({ appId, token }) {
                     ) : scheduleStatus === 'error' ? (
                       <div className="mg-settings-callout is-error">
                         <span>{scheduleMessage}</span>
-                        <button type="button" onClick={loadSchedule}>Retry</button>
+                        <button type="button" className="mg-action" onClick={loadSchedule}>Retry</button>
                       </div>
                     ) : (
                       <div className="mg-schedule-card">
-                        <div className="mg-schedule-orb" aria-hidden="true"><span /></div>
-                        <div className="mg-schedule-copy">
-                          <label id="mg-run-time-label">Daily run time</label>
-                          <span>
-                            {scheduleTzSupported
-                              ? 'In the time zone picked here.'
-                              : 'Uses the server clock.'}
-                          </span>
-                          {scheduleCustom && (
-                            <small>
-                              Current custom schedule: {scheduleCron} ({serverTzName})
-                            </small>
-                          )}
-                        </div>
-                        <Time24Field
-                          value={scheduleTime}
-                          onChange={(value) => {
-                            setScheduleTime(value);
-                            setScheduleCustom(false);
-                            setScheduleMessage('');
-                          }}
-                        />
-                        {scheduleTzSupported && (
-                          <select
-                            id="mg-run-tz"
-                            aria-label="Time zone"
-                            value={scheduleTz}
-                            onChange={(event) => {
-                              setScheduleTz(event.target.value);
+                        <div className="mg-schedule-field">
+                          <span id="mg-run-time-label">Run time</span>
+                          <Time24Field
+                            value={scheduleTime}
+                            onChange={(value) => {
+                              setScheduleTime(value);
+                              setScheduleCustom(false);
                               setScheduleMessage('');
                             }}
-                          >
-                            <option value="server">Server — {serverTzName}</option>
-                            {scheduleZones.zones.map((zone) => (
-                              <option key={zone} value={zone}>
-                                {zone}{zone === scheduleZones.device ? ' (this device)' : ''}
-                              </option>
-                            ))}
-                          </select>
+                          />
+                        </div>
+                        {scheduleTzSupported && (
+                          <div className="mg-schedule-field">
+                            <label htmlFor="mg-run-tz">Time zone</label>
+                            <select
+                              id="mg-run-tz"
+                              value={scheduleTz}
+                              onChange={(event) => {
+                                setScheduleTz(event.target.value);
+                                setScheduleMessage('');
+                              }}
+                            >
+                              <option value="server">Server — {serverTzName}</option>
+                              {scheduleZones.zones.map((zone) => (
+                                <option key={zone} value={zone}>
+                                  {zone}{zone === scheduleZones.device ? ' (this device)' : ''}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
+                        {!scheduleTzSupported && <p className="mg-schedule-footnote">Uses the server clock.</p>}
+                        {scheduleCustom && (
+                          <p className="mg-schedule-footnote">Current custom schedule: {scheduleCron} ({serverTzName})</p>
                         )}
                       </div>
                     )}
@@ -1385,10 +1407,7 @@ export default function App({ appId, token }) {
                 {settingsSection === 'agents' && (
                   <div className="mg-settings-section">
                     <div className="mg-section-intro">
-                      <div>
-                        <div className="mg-settings-kicker">Background agents</div>
-                        <h3>Choose who maintains Memory</h3>
-                      </div>
+                      <h3>Who runs the review</h3>
                       <p>Tried in order. Drag to change priority; each row can follow Möbius Settings or use its own model.</p>
                     </div>
                     {agentStatus === 'idle' || agentStatus === 'loading' ? (
@@ -1396,7 +1415,7 @@ export default function App({ appId, token }) {
                     ) : agentStatus === 'error' ? (
                       <div className="mg-settings-callout is-error">
                         <span>{agentMessage}</span>
-                        <button type="button" onClick={loadAgentSettings}>Retry</button>
+                        <button type="button" className="mg-action" onClick={loadAgentSettings}>Retry</button>
                       </div>
                     ) : (
                       <BackgroundAgentList
@@ -1461,7 +1480,7 @@ export default function App({ appId, token }) {
                   : agentMessage}
               </span>
               <button
-                className="mg-settings-save"
+                className="mg-action mg-settings-save"
                 type="button"
                 onClick={settingsSection === 'schedule' ? saveSchedule : saveAgentSettings}
                 disabled={
@@ -1822,7 +1841,7 @@ export default function App({ appId, token }) {
             </div>
 
             <div style={S.panelFoot} className="mg-panel-foot">
-              <button type="button" style={S.discussBtn} className="mg-discuss" onClick={() => discuss(selected)}>
+              <button type="button" className="mg-action mg-discuss" onClick={() => discuss(selected)}>
                 <ChatGlyph />
                 Discuss in a new chat
               </button>

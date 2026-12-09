@@ -333,11 +333,4 @@ export const S = {
   },
   pre: { whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontFamily: 'var(--mono)', fontSize: 12.5 },
   panelFoot: { padding: 12, borderTop: '1px solid var(--border)', background: 'var(--surface)' },
-  discussBtn: {
-    width: '100%', border: 'none', borderRadius: 10, padding: '10px 14px',
-    background: 'var(--accent-hover, var(--accent))', color: 'var(--accent-fg)', fontSize: 14, fontWeight: 600,
-    cursor: 'pointer', fontFamily: 'var(--font)', display: 'flex', alignItems: 'center',
-    justifyContent: 'center', transition: 'filter 0.15s, transform 0.05s',
-    boxShadow: '0 6px 18px var(--accent-dim)',
-  },
 };
