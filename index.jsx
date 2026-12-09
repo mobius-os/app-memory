@@ -132,12 +132,19 @@ function isKnownAgentProvider(provider) {
 }
 
 export default function App({ appId, token }) {
+  const nav = window.mobius?.nav;
+  const [startLocation] = useState(() => (
+    typeof nav?.setLocation === 'function' ? nav.location : null
+  ));
   const [graph, setGraph] = useState(null);
   const [usageCounts, setUsageCounts] = useState({});
   const [revision, setRevision] = useState(null);
   const [status, setStatus] = useState('loading'); // loading | ready | empty | error
   const [errMsg, setErrMsg] = useState('');
-  const [view, setView] = useState('graph'); // graph | list | activity
+  const [view, setView] = useState(() => {
+    const saved = startLocation?.view;
+    return ['graph', 'list', 'activity'].includes(saved) ? saved : 'graph';
+  });
   // The gesture hint teaches the graph once; the first touch retires it.
   const [graphTouched, setGraphTouched] = useState(false);
   const [selected, setSelected] = useState(null); // node object
@@ -155,8 +162,12 @@ export default function App({ appId, token }) {
   const [legendOpen, setLegendOpen] = useState(() => (
     typeof window === 'undefined' || window.matchMedia('(min-width: 720px)').matches
   ));
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsSection, setSettingsSection] = useState('schedule');
+  const [settingsOpen, setSettingsOpen] = useState(() => (
+    startLocation?.settings === 'schedule' || startLocation?.settings === 'agents'
+  ));
+  const [settingsSection, setSettingsSection] = useState(() => (
+    startLocation?.settings === 'agents' ? 'agents' : 'schedule'
+  ));
   const [scheduleStatus, setScheduleStatus] = useState('idle'); // idle | loading | ready | error
   const [scheduleCron, setScheduleCron] = useState('30 5 * * *');
   const [scheduleTime, setScheduleTime] = useState('05:30');
@@ -847,6 +858,11 @@ export default function App({ appId, token }) {
       setScheduleMessage(err.message || 'Could not load schedule.');
     }
   }, [appId, authHeaders]);
+
+  // Restore the open section, not any unsaved settings values.
+  useEffect(() => {
+    nav?.setLocation?.({ view, settings: settingsOpen ? settingsSection : null });
+  }, [nav, view, settingsOpen, settingsSection]);
 
   useEffect(() => {
     if (!settingsOpen || settingsSection !== 'schedule' || scheduleStatus !== 'idle') return;
