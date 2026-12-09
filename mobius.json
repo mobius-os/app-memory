@@ -131,6 +131,7 @@
     },
     {
       "name": "read",
+      "always_load": true,
       "description": "Continue a Memory lookup. Read every catalogue page with Memory's `read` tool (selection \"catalog\", the returned cursor) before deciding which candidates to open; catalogue descriptions are for choosing, not evidence. Then read every useful candidate in full (selection \"all\" or a list of catalogue ids, cursor \"start\"). If a page returns a next cursor, repeat `read` with the exact same lookup id and selection and that cursor until complete is true; never repeat `search` merely because a catalogue or body continues. Use only fully delivered bodies in reasoning and discard off-topic nodes. If the search said discovery is incomplete, treat results as partial.",
       "input_schema": {
         "type": "object",
