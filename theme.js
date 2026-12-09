@@ -155,7 +155,6 @@ export const CSS = `
   .mg-tab:hover { color: var(--text); }
   .mg-node-back:not(:disabled):hover { background: var(--border); }
   .mg-close:hover { background: var(--border); color: var(--text); }
-  .mg-discuss:hover { filter: brightness(0.94); }
   .mg-graph-control:not(:disabled):hover { background: var(--surface-2); }
 }
 .mg-node-back svg { width: 18px; height: 18px; }
@@ -164,7 +163,7 @@ export const CSS = `
    so the keyboard affordance these gained is actually visible. */
 .mg-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .mg-th:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
-.mg-discuss:active { transform: translateY(1px); }
+.mg-discuss { margin-left: auto; }
 
 /* mobius-ui:Scrollskin v2 — keep in sync; hidden by default, content stays scrollable. */
 .mg-scroll,
@@ -246,115 +245,46 @@ export const CSS = `
   font-weight: 600;
 }
 .mg-settings-backdrop {
-  position: absolute;
-  inset: 0;
-  z-index: 60;
-  display: grid;
-  place-items: center;
+  position: absolute; inset: 0; z-index: 60;
+  display: grid; place-items: center;
   padding: clamp(10px, 3vw, 32px);
-  background: rgb(5 7 12 / 72%);
-  backdrop-filter: blur(7px);
-  animation: mg-scrim-in .18s ease;
+  background: color-mix(in srgb, #000 62%, transparent);
 }
 .mg-settings-deck {
-  width: min(920px, 100%);
-  max-height: min(760px, 100%);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--border));
-  border-radius: 20px;
-  background:
-    radial-gradient(circle at 88% -16%, color-mix(in srgb, var(--accent) 13%, transparent), transparent 33%),
-    var(--surface);
-  box-shadow: 0 28px 80px rgb(0 0 0 / 46%);
-  animation: mg-settings-in .22s cubic-bezier(.22,1,.36,1);
-}
-@keyframes mg-settings-in {
-  from { transform: translateY(12px) scale(.985); opacity: .55; }
+  width: min(760px, 100%); height: min(620px, 100%);
+  box-sizing: border-box; display: flex; flex-direction: column; overflow: hidden;
+  border: 1px solid var(--border); border-radius: 16px;
+  background: var(--surface); box-shadow: 0 18px 48px rgb(0 0 0 / 30%);
 }
 .mg-settings-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 20px;
-  padding: 24px 26px 20px;
-  border-bottom: 1px solid var(--border);
+  flex: none; display: flex; align-items: flex-start; justify-content: space-between;
+  gap: 12px; padding: 18px 24px 12px;
 }
-.mg-settings-kicker {
-  color: var(--accent);
-  font-size: 10.5px;
-  font-weight: 800;
-  letter-spacing: .13em;
-  text-transform: uppercase;
-}
-.mg-settings-head h2,
-.mg-section-intro h3 { margin: 0; color: var(--text); letter-spacing: -.025em; }
-.mg-settings-head h2 { margin-top: 4px; font-size: clamp(22px, 3vw, 29px); line-height: 1.12; }
-.mg-settings-head p {
-  max-width: 580px;
-  margin: 7px 0 0;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.45;
-}
+.mg-settings-head h2, .mg-section-intro h3 { margin: 0; color: var(--text); letter-spacing: -.02em; }
+.mg-settings-head h2 { font-size: 22px; line-height: 1.2; }
+.mg-settings-head p { margin: 5px 0 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
 .mg-settings-close {
-  width: 44px;
-  height: 44px;
-  flex: none;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--surface-2) 78%, transparent);
-  color: var(--muted);
-  font: 300 25px/1 var(--font);
-  cursor: pointer;
+  width: 44px; height: 44px; flex: none; border: 0; border-radius: 9px;
+  background: transparent; color: var(--muted); cursor: pointer;
 }
-.mg-settings-close svg,
-.mg-close svg { display: block; margin: auto; }
-.mg-settings-layout {
-  display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
-  min-height: 0;
-  flex: 1;
-}
+.mg-settings-close svg { width: 18px; height: 18px; }
+.mg-settings-close svg, .mg-close svg { display: block; margin: auto; }
+.mg-settings-layout { display: flex; flex-direction: column; min-height: 0; flex: 1; }
 .mg-settings-nav {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  padding: 18px 14px;
-  border-right: 1px solid var(--border);
-  background: color-mix(in srgb, var(--surface-2) 45%, transparent);
+  flex: none; display: flex; gap: 2px; margin: 0 24px; padding: 2px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--bg);
 }
 .mg-settings-nav-item {
-  width: 100%;
-  min-height: 58px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 3px;
-  padding: 9px 11px;
-  border: 1px solid transparent;
-  border-radius: 11px;
-  background: transparent;
-  color: var(--muted);
-  text-align: left;
-  font: inherit;
-  cursor: pointer;
+  flex: 1 1 0; min-width: 0; min-height: 44px; padding: 4px 8px;
+  border: 0; border-radius: 7px; background: transparent;
+  color: var(--muted); font: 600 13px var(--font); cursor: pointer;
 }
-.mg-settings-nav-item span { color: inherit; font-size: 13px; font-weight: 720; }
-.mg-settings-nav-item small { color: var(--muted); font-size: 10.5px; line-height: 1.25; }
 .mg-settings-nav-item.is-active {
-  border-color: color-mix(in srgb, var(--accent) 28%, var(--border));
-  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
-  color: var(--text);
-  box-shadow: inset 3px 0 0 var(--accent);
+  background: var(--sel-fill, var(--surface-2)); color: var(--text); font-weight: 650;
 }
 .mg-settings-content {
-  min-width: 0;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 24px 26px 30px;
+  flex: 1; min-width: 0; min-height: 0; overflow-y: auto;
+  overscroll-behavior: contain; padding: 20px 24px 26px;
 }
 .mg-settings-section { display: grid; gap: 22px; }
 .mg-agent-slot-label {
@@ -538,75 +468,23 @@ export const CSS = `
 @media (prefers-reduced-motion: reduce) {
   .mg-act-bar span { transition: none; }
 }
-.mg-section-intro {
-  display: grid;
-  grid-template-columns: minmax(180px, .8fr) minmax(240px, 1.2fr);
-  align-items: end;
-  gap: 24px;
+.mg-section-intro h3 { margin: 0 0 5px; font-size: 17px; line-height: 1.25; }
+.mg-section-intro p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.mg-schedule-card {
+  display: flex; align-items: end; flex-wrap: wrap; gap: 14px;
+  padding-top: 16px; border-top: 1px solid var(--border);
 }
-.mg-section-intro h3 { margin-top: 5px; font-size: 19px; line-height: 1.2; }
-.mg-section-intro p {
-  margin: 0;
-  color: var(--muted);
-  font-size: 12.5px;
-  line-height: 1.5;
+.mg-schedule-field { display: grid; gap: 6px; min-width: 0; }
+.mg-schedule-field > label, .mg-schedule-field > span {
+  color: var(--text); font-size: 13px; font-weight: 650;
 }
-.mg-schedule-card input,
-.mg-schedule-card select {
-  box-sizing: border-box;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text);
+.mg-schedule-field select {
+  box-sizing: border-box; width: 230px; max-width: 100%; height: 44px;
+  padding: 0 10px; border-radius: 10px; border: 1px solid var(--border);
+  background: var(--bg); color: var(--text); font: 650 13px var(--font);
   font-variant-numeric: tabular-nums;
 }
-.mg-schedule-card {
-  display: grid;
-  grid-template-columns: auto 1fr auto auto;
-  align-items: center;
-  gap: 15px;
-  padding: 18px;
-  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--border));
-  border-radius: 15px;
-  background: color-mix(in srgb, var(--accent) 6%, var(--surface));
-}
-.mg-schedule-orb {
-  width: 48px;
-  height: 48px;
-  display: grid;
-  place-items: center;
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--accent) 15%, var(--surface));
-}
-.mg-schedule-orb span {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  box-shadow: -5px 4px 0 0 var(--accent);
-  transform: translate(3px, -2px);
-}
-.mg-schedule-copy { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.mg-schedule-copy label { color: var(--text); font-size: 13px; font-weight: 720; }
-.mg-schedule-copy span,
-.mg-schedule-copy small { color: var(--muted); font-size: 11px; line-height: 1.35; }
-.mg-schedule-card input {
-  width: 128px;
-  height: 44px;
-  padding: 0 10px;
-  border-radius: 10px;
-  font: 700 13px var(--font);
-}
-.mg-schedule-card select {
-  box-sizing: border-box;
-  width: 230px;
-  max-width: 100%;
-  height: 44px;
-  padding: 0 10px;
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text);
-  font: 700 13px var(--font);
-}
+.mg-schedule-footnote { flex-basis: 100%; color: var(--muted); font-size: 12px; line-height: 1.5; margin: 0; }
 .mg-time24 { display: inline-flex; align-items: center; gap: 7px; font-variant-numeric: tabular-nums; }
 .mg-time24 select { width: 68px; }
 .mg-settings-loading,
@@ -623,51 +501,36 @@ export const CSS = `
 }
 .mg-settings-callout { justify-content: space-between; gap: 12px; }
 .mg-settings-callout.is-error { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, var(--border)); }
-.mg-settings-callout button {
-  min-height: 40px;
-  padding: 0 13px;
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  background: var(--surface-2);
-  color: var(--text);
-  font: 650 12px var(--font);
-  cursor: pointer;
-}
 .mg-settings-foot {
-  min-height: 70px;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 15px;
-  padding: 12px 26px max(12px, env(safe-area-inset-bottom));
-  border-top: 1px solid var(--border);
-  background: color-mix(in srgb, var(--surface) 90%, transparent);
+  box-sizing: border-box; flex: none; min-height: 65px;
+  display: flex; align-items: center; justify-content: flex-end; gap: 15px;
+  padding: 12px 24px max(12px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border); background: var(--surface);
 }
-.mg-settings-message {
-  margin-right: auto;
-  color: var(--danger);
-  font-size: 11.5px;
-  font-weight: 620;
-}
+.mg-settings-message { margin-right: auto; color: var(--danger); font-size: 11.5px; font-weight: 620; }
 .mg-settings-message.is-ok { color: var(--green); }
-.mg-settings-save {
-  min-width: 126px;
-  height: 44px;
-  padding: 0 17px;
-  border: 0;
-  border-radius: 11px;
-  background: var(--accent);
-  color: var(--accent-fg);
-  font: 750 12.5px var(--font);
-  cursor: pointer;
-  box-shadow: 0 8px 24px color-mix(in srgb, var(--accent) 20%, transparent);
+.mg-action {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-width: var(--card-action-min-width, 104px);
+  min-height: var(--card-action-height, 36px);
+  padding: 4px var(--card-action-pad, 16px);
+  border: 1px solid var(--border); border-radius: var(--card-action-radius, 9px);
+  background: var(--surface-2); color: var(--text);
+  font: 600 var(--card-action-font, 14px)/1.2 var(--font);
+  cursor: pointer; touch-action: manipulation;
+  transition: background .15s, opacity .15s;
 }
-.mg-settings-save:disabled { opacity: .5; cursor: default; box-shadow: none; }
-@media (hover:hover) {
-  .mg-settings-close:hover,
-  .mg-settings-nav-item:not(.is-active):hover { color: var(--text); background: var(--surface-2); }
-  .mg-settings-save:not(:disabled):hover { filter: brightness(1.06); }
+.mg-action:disabled { color: var(--muted); opacity: .6; cursor: default; }
+.mg-action:not(:disabled):active { opacity: .8; }
+.mg-action:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (hover: hover) {
+  .mg-settings-close:hover, .mg-settings-nav-item:not(.is-active):hover {
+    color: var(--text); background: var(--surface-2);
+  }
+  .mg-action:not(:disabled):hover { background: color-mix(in srgb, var(--text) 12%, var(--surface-2)); }
 }
+@media (any-pointer: coarse) { .mg-action { min-height: max(44px, var(--card-action-height, 36px)); } }
+@media (prefers-reduced-motion: reduce) { .mg-action { transition: none; } }
 .mobius-agent-priority-list { display:flex; flex-direction:column; gap:6px; position:relative; }
 .mobius-agent-priority-row {
   position:relative; display:grid; grid-template-columns:44px minmax(0,1fr);
@@ -843,32 +706,16 @@ export const CSS = `
   .mg-graph-hint { top: 10px !important; }
   .mg-graph-controls { right: 12px; bottom: 12px; }
   .mg-settings-backdrop { padding: 0; place-items: stretch; }
-  .mg-settings-deck {
-    width: 100%; max-height: 100%; height: 100%; border: 0; border-radius: 0;
-  }
-  .mg-settings-head { padding: max(15px, env(safe-area-inset-top)) 16px 14px; }
-  .mg-settings-head h2 { font-size: 22px; }
-  .mg-settings-head p { font-size: 11.5px; }
-  .mg-settings-layout { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
-  .mg-settings-nav {
-    flex-direction: row; gap: 5px; overflow-x: auto; padding: 9px 10px;
-    border-right: 0; border-bottom: 1px solid var(--border); scrollbar-width: none;
-  }
-  .mg-settings-nav::-webkit-scrollbar { display: none; }
-  .mg-settings-nav-item {
-    min-width: max-content; min-height: 44px; padding: 7px 11px; border-radius: 9px;
-  }
-  .mg-settings-nav-item small { display: none; }
-  .mg-settings-nav-item.is-active { box-shadow: inset 0 -3px 0 var(--accent); }
-  .mg-settings-content { padding: 19px 16px 24px; }
-  .mg-settings-section { gap: 17px; }
-  .mg-section-intro { grid-template-columns: 1fr; align-items: start; gap: 8px; }
-  .mg-schedule-card { grid-template-columns: auto 1fr; }
-  .mg-schedule-card input,
-  .mg-schedule-card > select,
-  .mg-time24 { grid-column: 1 / -1; width: 100%; }
+  .mg-settings-deck { width: 100%; height: 100%; border: 0; border-radius: 0; box-shadow: none; }
+  .mg-settings-head { padding: max(14px, env(safe-area-inset-top)) 16px 10px; }
+  .mg-settings-nav { margin-inline: 16px; }
+  .mg-settings-content { padding: 18px 16px 24px; }
+  .mg-settings-section { gap: 16px; }
+  .mg-schedule-field { width: 100%; }
+  .mg-schedule-field select { width: 100%; }
+  .mg-time24 { width: 100%; }
   .mg-time24 select { width: auto; flex: 1; }
-  .mg-settings-foot { min-height: 66px; padding: 10px 16px max(10px, env(safe-area-inset-bottom)); }
+  .mg-settings-foot { min-height: 62px; padding: 8px 16px max(8px, env(safe-area-inset-bottom)); }
   .mg-scrim { display: none; }
   .mg-panel {
     inset: 0; width: 100%; height: 100%; border-left: none;
@@ -895,7 +742,6 @@ export const CSS = `
   .mg-md p { margin: 8px 0 !important; }
   .mg-md ul, .mg-md ol { margin: 8px 0 !important; }
   .mg-md code { font-size: 0.82em !important; }
-  .mg-panel .mg-discuss { padding: 9px 12px !important; }
   .mg-memory-list .mg-col-type,
   .mg-memory-list .mg-col-size {
     display: none;
