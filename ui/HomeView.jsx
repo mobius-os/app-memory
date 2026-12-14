@@ -2,36 +2,17 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, Compass, Search, Warning, X } from '@openai/apps-sdk-ui/components/Icon'
 import { effectiveReadCount, relDate } from '../domain.js'
 import {
-  buildTopics,
   mostReadMemories,
   recentMemories,
   runProblem,
   SEARCH_LIMIT,
   searchMemories,
 } from './overview.js'
+import { parseLines, useShared } from './useShared.js'
 
 // Memory's front door. It answers three questions in order: can I find what
 // it knows (search), is anything wrong (an exception line only when a run did
 // not finish), and what does it know (recent notes, topics, most relied on).
-
-function useSharedJson(store, path) {
-  const [value, setValue] = useState(null)
-  useEffect(() => store.subscribe(path, ({ body, present, error }) => {
-    if (error && body == null) return
-    if (!present || body == null) { setValue(null); return }
-    try { setValue(JSON.parse(body)) } catch { setValue(null) }
-  }), [store, path])
-  return value
-}
-
-function useSharedLineCount(store, path) {
-  const [count, setCount] = useState(0)
-  useEffect(() => store.subscribe(path, ({ body, present, error }) => {
-    if (error && body == null) return
-    setCount(present && body ? body.split('\n').filter(Boolean).length : 0)
-  }), [store, path])
-  return count
-}
 
 function NoteRow({ node, color, meta, onOpen }) {
   return (
@@ -49,20 +30,21 @@ function NoteRow({ node, color, meta, onOpen }) {
 export function HomeView({
   store,
   graph,
+  topics,
   usageCounts,
   colorForNode,
   topicColor,
   onOpenNode,
   onShowTopic,
   onOpenActivity,
+  searchShortcut = true,
 }) {
   const [query, setQuery] = useState('')
   const inputRef = useRef(null)
   const readsOf = (node) => effectiveReadCount(node, usageCounts)
-  const run = useSharedJson(store, 'app-state/run-status.json')
-  const waiting = useSharedLineCount(store, 'app-state/captures.jsonl')
+  const run = useShared(store, 'app-state/run-status.json', JSON.parse)
+  const waiting = useShared(store, 'app-state/captures.jsonl', parseLines)?.length || 0
 
-  const topics = useMemo(() => buildTopics(graph.nodes, { readsOf }), [graph, usageCounts]) // eslint-disable-line react-hooks/exhaustive-deps
   const recent = useMemo(() => recentMemories(graph.nodes, 6), [graph])
   const relied = useMemo(() => mostReadMemories(graph.nodes, 5, readsOf), [graph, usageCounts]) // eslint-disable-line react-hooks/exhaustive-deps
   const results = useMemo(
@@ -73,8 +55,10 @@ export function HomeView({
   const searching = query.trim().length > 0
   const noteCount = graph.nodes.filter((n) => n.type !== 'moc').length
 
-  // "/" focuses search from anywhere on the page, like most modern tools.
+  // "/" focuses search from anywhere on the page, like most modern tools,
+  // unless the reader or Settings is open over Home.
   useEffect(() => {
+    if (!searchShortcut) return undefined
     const onKey = (event) => {
       if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return
       const tag = event.target?.tagName
@@ -84,7 +68,7 @@ export function HomeView({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [searchShortcut])
 
   return (
     <div className="mg-home mg-scroll">

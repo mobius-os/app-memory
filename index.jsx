@@ -1582,7 +1582,7 @@ export default function App({ appId, token }) {
               aria-hidden={graphTouched ? 'true' : undefined}
             >
               <span className="mg-hint-pointer">Drag to pan · scroll to zoom · drag a note to move it</span>
-              <span className="mg-hint-touch">Drag to pan · pinch to zoom · tap a note</span>
+              <span className="mg-hint-touch">Drag · pinch, double-tap or buttons to zoom · tap a note</span>
             </div>
 
             {topics.length > 0 && (
@@ -1631,12 +1631,14 @@ export default function App({ appId, token }) {
           <HomeView
             store={store}
             graph={graph}
+            topics={topics}
             usageCounts={usageCounts}
             colorForNode={colorForNode}
             topicColor={topicColor}
             onOpenNode={openPanel}
             onShowTopic={showTopicOnGraph}
             onOpenActivity={() => selectView('activity')}
+            searchShortcut={!selected && !settingsOpen}
           />
         )}
 

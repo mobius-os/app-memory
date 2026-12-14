@@ -36,7 +36,7 @@ export function Picker({
       (searchable ? searchRef.current : listRef.current)?.focus();
       listRef.current?.querySelector(`[data-index="${index}"]`)?.scrollIntoView({ block: 'center' });
     });
-    const onDown = (event) => { if (!rootRef.current?.contains(event.target)) setOpen(false); };
+    const onDown = (event) => { if (!rootRef.current?.contains(event.target)) close(false); };
     document.addEventListener('pointerdown', onDown);
     return () => document.removeEventListener('pointerdown', onDown);
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -76,7 +76,7 @@ export function Picker({
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
         aria-label={`${label}: ${current?.label || value}`}
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => (open ? close(false) : setOpen(true))}
         onKeyDown={(event) => {
           if (!open && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) { event.preventDefault(); setOpen(true); }
         }}

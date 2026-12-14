@@ -1,24 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useMemo } from 'react'
 import { Moon, MemoryWriteSm, Pulse, Trash, Warning } from '@openai/apps-sdk-ui/components/Icon'
-import { runProblem } from './overview.js'
+import { noModelAvailable, runProblem } from './overview.js'
+import { parseLines, useShared } from './useShared.js'
 
 // What Memory is doing and whether it works: the last nightly run, the notes it
 // changed, the facts chats saved for tonight, and how well live recall matched
 // the nightly replay. Read-only; every figure comes from Memory's app-state.
-
-function useShared(store, path, parse) {
-  const [value, setValue] = useState(null)
-  useEffect(() => store.subscribe(path, ({ body, present, error }) => {
-    if (error && body == null) return
-    if (!present || body == null) { setValue(null); return }
-    try { setValue(parse(body)) } catch { setValue(null) }
-  }), [store, path])
-  return value
-}
-
-const parseLines = (body) => body.split('\n').filter(Boolean).flatMap((line) => {
-  try { return [JSON.parse(line)] } catch { return [] }
-})
 
 function when(value, options = { dateStyle: 'medium', timeStyle: 'short' }) {
   const parsed = Date.parse(value || '')
@@ -119,7 +106,7 @@ export function ActivityView({ store, graph, colorForNode, onOpenNode, onOpenSet
               <Warning aria-hidden="true" />
               <div>
                 <p>{problem}</p>
-                {onOpenSettings && (run?.attempted_agents || []).some((a) => a.skipped_reason === 'provider_unavailable') && (
+                {onOpenSettings && noModelAvailable(run) && (
                   <button type="button" onClick={onOpenSettings}>Choose background models</button>
                 )}
               </div>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Expand, Minus } from '@openai/apps-sdk-ui/components/Icon'
 import { S } from '../constants.js'
 import {
   clamp,
@@ -636,6 +637,11 @@ export function MemoryGraphRenderer({
 
   useEffect(() => { invalidate(); }, [hoverId, selectedId, colors, focusIds, invalidate]);
 
+  // Clearing the topic focus stops the view following that topic.
+  useEffect(() => {
+    if (!(focusIds instanceof Set) || !focusIds.size) focusFollowRef.current = null;
+  }, [focusIds]);
+
   // A focus request (e.g. "show this topic") glides the view onto its notes.
   useEffect(() => {
     const current = sceneRef.current;
@@ -1006,6 +1012,21 @@ export function MemoryGraphRenderer({
         }}
       />
       <div className="mg-sr-only" aria-live="polite">{announce}</div>
+      {/* Pinch and double-tap need gestures; these give one pointer a way back out. */}
+      <div className="mg-graph-controls" role="group" aria-label="Graph zoom controls">
+        <button
+          type="button"
+          className="mg-graph-control"
+          aria-label="Zoom out"
+          title="Zoom out"
+          onClick={() => zoomAt({ x: width / 2, y: height / 2 }, 1 / 1.35)}
+        >
+          <Minus aria-hidden="true" />
+        </button>
+        <button type="button" className="mg-graph-control" aria-label="Fit graph to view" title="Fit to view" onClick={resetView}>
+          <Expand aria-hidden="true" />
+        </button>
+      </div>
     </>
   );
 }

@@ -13,7 +13,7 @@ export const SEARCH_LIMIT = 40;
 /**
  * Rank notes against a free-text query. Every query word must match
  * somewhere (title, tags or summary); title and whole-word hits rank higher,
- * and reads break ties so the notes chats rely on surface first.
+ * and reads only break ties so the notes chats rely on surface first.
  */
 export function searchMemories(nodes = [], query = '', { limit = SEARCH_LIMIT, readsOf = (n) => n.access_count || 0 } = {}) {
   const words = tokens(query);
@@ -39,10 +39,10 @@ export function searchMemories(nodes = [], query = '', { limit = SEARCH_LIMIT, r
     if (!matchedAll) continue;
     if (title.includes(fold(query).trim())) score += 6;
     if (node.type === 'moc') score += 3;
-    score += Math.log2(1 + readsOf(node));
-    results.push({ node, score });
+    results.push({ node, score, reads: readsOf(node) });
   }
-  results.sort((a, b) => b.score - a.score || String(a.node.title).localeCompare(String(b.node.title)));
+  results.sort((a, b) => b.score - a.score || b.reads - a.reads
+    || String(a.node.title).localeCompare(String(b.node.title)));
   return results.slice(0, limit).map((r) => r.node);
 }
 
@@ -103,14 +103,19 @@ export function relatedMemories(graph, id, limit = 8, readsOf = (n) => n.access_
     .slice(0, limit);
 }
 
+// True when every background model the run tried was unavailable.
+export function noModelAvailable(run) {
+  const agents = Array.isArray(run?.attempted_agents) ? run.attempted_agents : [];
+  return agents.length > 0 && agents.every((a) => a.skipped_reason === 'provider_unavailable');
+}
+
 /**
  * Plain-language reason a nightly run did not finish, from run-status.json.
  * Returns null when the run finished normally.
  */
 export function runProblem(run) {
   if (!run || !['failed', 'degraded', 'abandoned'].includes(run.status)) return null;
-  const agents = Array.isArray(run.attempted_agents) ? run.attempted_agents : [];
-  if (agents.length && agents.every((a) => a.skipped_reason === 'provider_unavailable')) {
+  if (noModelAvailable(run)) {
     return 'No background model was available, so Memory couldn’t review new chats. It tries again at the next scheduled run.';
   }
   if (run.chat_input_starved) return 'There were no new chats to learn from.';

@@ -73,6 +73,35 @@ export const CSS = `
   outline: none;
 }
 .mg-graph-canvas:focus-visible { box-shadow: inset 0 0 0 2px var(--focus-edge); }
+.mg-graph-controls {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 2;
+  display: flex;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 24%);
+  backdrop-filter: blur(7px);
+}
+.mg-graph-control {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-right: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.mg-graph-control:last-child { border-right: 0; }
+.mg-graph-control svg { width: 18px; height: 18px; }
+@media (hover: hover) { .mg-graph-control:hover { background: var(--surface-2); } }
 .mg-legend-toggle {
   width: 100%;
   height: 44px;
@@ -794,6 +823,7 @@ export const CSS = `
   .mg-tgl-label { display: none; }
   .mg-legend:not(.is-open) { width: min(174px, calc(100% - 178px)) !important; }
   .mg-legend.is-open { width: min(238px, calc(100% - 24px)) !important; }
+  .mg-graph:has(.mg-legend.is-open) .mg-graph-controls { bottom: 68px; }
   .mg-graph-hint { top: 10px !important; }
   .mg-settings-backdrop { padding: 0; place-items: stretch; }
   .mg-settings-deck {

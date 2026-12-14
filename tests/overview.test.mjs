@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildTopics, recentMemories, relatedMemories, runProblem, searchMemories } from '../ui/overview.js'
+import { buildTopics, noModelAvailable, recentMemories, relatedMemories, runProblem, searchMemories } from '../ui/overview.js'
 
 const nodes = [
   { id: 'hub-a', type: 'moc', title: 'Building apps' },
@@ -18,6 +18,15 @@ test('search requires every word, ranks title hits first and folds accents', () 
   assert.deepEqual(searchMemories(nodes, 'design').map((n) => n.id), ['n1'])
   assert.deepEqual(searchMemories(nodes, '   '), [])
   assert.deepEqual(searchMemories(nodes, 'nonexistent'), [])
+})
+
+test('reads only break ties between equally matching notes', () => {
+  const pool = [
+    { id: 'title', title: 'Garden plan', description: '', access_count: 0 },
+    { id: 'summary', title: 'Weekend notes', description: 'garden chores', access_count: 5000 },
+    { id: 'title-read', title: 'Garden tools', description: '', access_count: 4 },
+  ]
+  assert.deepEqual(searchMemories(pool, 'gard').map((n) => n.id), ['title-read', 'title', 'summary'])
 })
 
 test('topics list filed notes by reads and drop empty index hubs', () => {
@@ -40,4 +49,13 @@ test('run problems explain unavailable models and stay quiet for healthy runs', 
   assert.equal(runProblem({ status: 'published' }), null)
   assert.match(runProblem({ status: 'degraded', attempted_agents: [{ skipped_reason: 'provider_unavailable' }] }), /No background model/)
   assert.match(runProblem({ status: 'failed' }), /stopped before finishing/)
+})
+
+test('the model button and message share one unavailable-model check', () => {
+  const some = { status: 'degraded', attempted_agents: [{ skipped_reason: 'provider_unavailable' }, { skipped_reason: 'timeout' }] }
+  assert.equal(noModelAvailable(some), false)
+  assert.doesNotMatch(runProblem(some), /No background model/)
+  assert.equal(noModelAvailable({ attempted_agents: [{ skipped_reason: 'provider_unavailable' }] }), true)
+  assert.equal(noModelAvailable({ attempted_agents: [] }), false)
+  assert.equal(noModelAvailable(null), false)
 })
