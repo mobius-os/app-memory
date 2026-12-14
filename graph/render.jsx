@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Minus, Plus } from '@openai/apps-sdk-ui/components/Icon'
+import { Expand, Minus } from '@openai/apps-sdk-ui/components/Icon'
 import { S } from '../constants.js'
 import {
   clamp,
@@ -36,6 +36,10 @@ const LAYOUT_CACHE_KEY = 'graph-layout.json';
 const LAYOUT_CACHE_VERSION = 2;
 const CACHE_WAIT_MS = 350;
 const FRAME_TICK_BUDGET_MS = 7;
+// Topic regions: the world-space radius each note tints, and the smallest
+// topic that gets a region.
+const REGION_RADIUS = 40;
+const REGION_MIN_MEMBERS = 4;
 
 // ---------------------------------------------------------------- caching --
 
@@ -124,11 +128,16 @@ export function MemoryGraphRenderer({
   onNodeClick,
   onNodeHover,
   onBackgroundClick,
+  focusIds = null,
+  focusNonce = 0,
 }) {
   const local = mode === 'local';
   const canvasRef = useRef(null);
   const transformRef = useRef({ x: width / 2, y: height / 2, k: 1 });
   const viewTouchedRef = useRef(false);
+  // Notes the view should keep framing while the layout is still moving.
+  const focusFollowRef = useRef(null);
+  const markTouched = () => { viewTouchedRef.current = true; focusFollowRef.current = null; };
   const animRef = useRef(null);
   const rafRef = useRef(0);
   const visibleRef = useRef(true);
@@ -140,14 +149,13 @@ export function MemoryGraphRenderer({
   const keyboardRef = useRef({ id: null, visible: false });
   const [retryKey, setRetryKey] = useState(0);
   const [cacheReady, setCacheReady] = useState(local || sessionLayouts.has('global'));
-  const [zoomK, setZoomK] = useState(1);
-  const [fitK, setFitK] = useState(1);
   const [drawError, setDrawError] = useState(null);
   const [announce, setAnnounce] = useState('');
   const [themeTick, setThemeTick] = useState(0);
 
   latestRef.current = {
     selectedId, hoverId, onNodeClick, onNodeHover, onBackgroundClick, width, height,
+    focusIds: focusIds instanceof Set && focusIds.size ? focusIds : null,
   };
 
   // Wait briefly for the saved layout so the first frame is the finished one.
@@ -246,7 +254,7 @@ export function MemoryGraphRenderer({
     if (!canvas || !current?.graph) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    const { width: w, height: h, hoverId: hov, selectedId: sel } = latestRef.current;
+    const { width: w, height: h, hoverId: hov, selectedId: sel, focusIds: group } = latestRef.current;
     const dpr = canvas.width / Math.max(1, w);
     const theme = themeRef.current || readTheme();
     const t = transformRef.current;
@@ -256,7 +264,11 @@ export function MemoryGraphRenderer({
     const nodeColors = colorsRef.current;
     const focusId = hov && current.nodesById.has(hov) ? hov : null;
     const focusSet = focusId ? current.neighbors.get(focusId) : null;
-    const inFocus = (id) => !focusId || id === focusId || focusSet?.has(id);
+    // Hovering a note wins; otherwise a focused topic highlights its members.
+    const inFocus = focusId
+      ? (id) => id === focusId || focusSet?.has(id)
+      : group ? (id) => group.has(id) : () => true;
+    const dimmed = Boolean(focusId || group);
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
@@ -270,8 +282,31 @@ export function MemoryGraphRenderer({
     const vy1 = (h - t.y) / k + margin;
     const visible = (node) => node.x >= vx0 && node.x <= vx1 && node.y >= vy0 && node.y <= vy1;
 
-    // Edges: batched by colour. Links inside a topic take the topic colour;
-    // links across topics stay faint so the islands read clearly.
+    // Topic regions: a soft tint behind each island. The layer is rendered
+    // into a small world-space bitmap only when the layout or colours change
+    // (at most every 140 ms while it settles), so panning and zooming only
+    // scale one image.
+    if (!local) {
+      const { sim } = current;
+      const now = performance.now();
+      const moved = current.regionTick !== sim.ticks && (sim.settled || now - current.regionAt > 140);
+      if (current.regionColors !== nodeColors || moved) {
+        current.region = buildRegionLayer(current, nodeColors);
+        current.regionColors = nodeColors;
+        current.regionTick = sim.ticks;
+        current.regionAt = now;
+      }
+      const { region } = current;
+      if (region) {
+        ctx.globalAlpha = dimmed ? 0.08 : 0.26;
+        ctx.drawImage(region.canvas, region.x0, region.y0, region.w, region.h);
+      }
+    }
+
+    // Edges, batched by style. In the global map, links inside a topic are
+    // faint hairlines and links across topics stay hidden unless they touch
+    // the hovered note, so the islands read clearly; a focused topic keeps
+    // only its own links.
     ctx.lineCap = 'round';
     const groups = new Map();
     const highlighted = [];
@@ -287,7 +322,9 @@ export function MemoryGraphRenderer({
         highlighted.push(link);
         continue;
       }
-      const key = link.sameCluster ? nodeColors.get(s.id) || theme.muted : '';
+      if (!local && !link.sameCluster) continue;
+      if (!focusId && group && !(group.has(s.id) && group.has(tg.id))) continue;
+      const key = !link.sameCluster ? '' : local ? nodeColors.get(s.id) || theme.muted : theme.text;
       let path = groups.get(key);
       if (!path) { path = []; groups.set(key, path); }
       path.push(link);
@@ -301,11 +338,11 @@ export function MemoryGraphRenderer({
       }
       if (key) {
         ctx.strokeStyle = key;
-        ctx.globalAlpha = (local ? 0.5 : 0.3) * dimFactor;
-        ctx.lineWidth = (local ? 1.1 : 0.85) / k;
+        ctx.globalAlpha = (local ? 0.5 : 0.11) * dimFactor;
+        ctx.lineWidth = (local ? 1.1 : 0.75) / k;
       } else {
         ctx.strokeStyle = theme.text;
-        ctx.globalAlpha = (local ? 0.24 : 0.075) * dimFactor;
+        ctx.globalAlpha = 0.24 * dimFactor;
         ctx.lineWidth = 0.7 / k;
       }
       ctx.stroke();
@@ -325,16 +362,20 @@ export function MemoryGraphRenderer({
     // Nodes: one path per (colour, focus) bucket. Tiny circles keep a
     // minimum on-screen size so the far-zoomed map still reads as dots.
     const minR = 1.4 / k;
+    // Dots are drawn a little smaller than their layout footprint, which
+    // leaves air between them and reads as crisper.
+    const dotScale = local ? 1 : 0.78;
     const buckets = new Map();
     const hubs = [];
     for (let i = 0; i < nodes.length; i += 1) {
       const node = nodes[i];
       if (!visible(node)) continue;
-      const key = `${nodeColors.get(node.id) || theme.muted}|${inFocus(node.id) ? 1 : 0}`;
+      const fill = node.type === 'moc' && !local ? theme.text : nodeColors.get(node.id) || theme.muted;
+      const key = `${fill}|${inFocus(node.id) ? 1 : 0}`;
       let list = buckets.get(key);
       if (!list) { list = []; buckets.set(key, list); }
       list.push(i);
-      if (node.type === 'moc') hubs.push(i);
+      if (local && node.type === 'moc') hubs.push(i);
     }
     for (const [key, list] of buckets) {
       const bar = key.lastIndexOf('|');
@@ -343,7 +384,7 @@ export function MemoryGraphRenderer({
       ctx.beginPath();
       for (const i of list) {
         const node = nodes[i];
-        const r = Math.max(minR, radii[i]);
+        const r = Math.max(minR, radii[i] * dotScale);
         ctx.moveTo(node.x + r, node.y);
         ctx.arc(node.x, node.y, r, 0, Math.PI * 2);
       }
@@ -358,7 +399,7 @@ export function MemoryGraphRenderer({
         ctx.arc(node.x, node.y, r, 0, Math.PI * 2);
       }
       ctx.strokeStyle = theme.text;
-      ctx.globalAlpha = focusId ? 0.12 : 0.42;
+      ctx.globalAlpha = dimmed ? 0.12 : 0.42;
       ctx.lineWidth = 1.1 / k;
       ctx.stroke();
     }
@@ -366,7 +407,7 @@ export function MemoryGraphRenderer({
     const ring = (id, width, alpha, gap, halo) => {
       const node = current.nodesById.get(id);
       if (!node) return;
-      const r = Math.max(minR, radii[current.indexById.get(id)]) + gap / k;
+      const r = Math.max(minR, radii[current.indexById.get(id)] * dotScale) + gap / k;
       if (halo) {
         ctx.beginPath();
         ctx.arc(node.x, node.y, r + 7 / k, 0, Math.PI * 2);
@@ -401,22 +442,23 @@ export function MemoryGraphRenderer({
       const isForced = node.id === hov || node.id === sel || node.localDepth === 0
         || (kb.visible && node.id === kb.id);
       if (isForced) { forced.push(node); continue; }
-      if (focusId && !inFocus(node.id)) continue;
-      const neighborOfFocus = focusId && focusSet?.has(node.id) && k >= 0.6;
+      if (dimmed && !inFocus(node.id)) continue;
+      const neighborOfFocus = (focusId ? focusSet?.has(node.id) : group?.has(node.id)) && k >= 0.6;
       if (neighborOfFocus || shouldShowScreenLabel(node, k, rank, {
         mode, compact, hoverId: hov, selectedId: sel,
       })) ranked.push({ node, rank });
     }
     ranked.sort((a, b) => a.rank - b.rank);
     const placed = [];
-    const maxLabels = compact ? 18 : 48;
-    const drawLabel = (node, strong, force) => {
-      const r = Math.max(minR, radii[current.indexById.get(node.id)]) * k;
+    const maxLabels = compact ? (k < 0.5 ? 8 : 16) : 48;
+    const drawLabel = (node, force) => {
+      const hub = node.type === 'moc' && !local;
+      const r = Math.max(minR, radii[current.indexById.get(node.id)] * dotScale) * k;
       const sx = node.x * k + t.x;
-      const sy = node.y * k + t.y + r + 4;
       const label = truncateGraphLabel(node.title || node.id);
-      const size = strong ? 12.5 : 12;
-      const font = `${strong ? 650 : 560} ${size}px ${theme.font}`;
+      const size = hub ? (compact ? 13.5 : 15) : 12;
+      const weight = hub ? 700 : force ? 650 : 520;
+      const font = `${weight} ${size}px ${theme.font}`;
       const cacheKey = `${font}|${label}`;
       let textW = textWidthCache.current.get(cacheKey);
       if (textW == null) {
@@ -424,37 +466,51 @@ export function MemoryGraphRenderer({
         textW = ctx.measureText(label).width;
         textWidthCache.current.set(cacheKey, textW);
       }
-      const bw = textW + 14;
-      const bh = 21;
-      const box = { x0: sx - bw / 2, y0: sy, x1: sx + bw / 2, y1: sy + bh };
+      const bh = force ? 22 : size + 6;
+      const bw = textW + (force ? 16 : 6);
+      // Topic names sit over their hub; note names and pills under the dot.
+      const top = hub && !force ? node.y * k + t.y - bh / 2 - r - 6 : node.y * k + t.y + r + 4;
+      // Keep labels on screen: nudge any that would run off an edge.
+      const cx = Math.min(Math.max(sx, bw / 2 + 6), w - bw / 2 - 6);
+      const box = { x0: cx - bw / 2, y0: top, x1: cx + bw / 2, y1: top + bh };
       if (!force) {
         for (const other of placed) {
-          if (box.x0 < other.x1 + 3 && box.x1 > other.x0 - 3 && box.y0 < other.y1 + 2 && box.y1 > other.y0 - 2) return;
+          if (box.x0 < other.x1 + 4 && box.x1 > other.x0 - 4 && box.y0 < other.y1 + 2 && box.y1 > other.y0 - 2) return;
         }
       }
       placed.push(box);
       ctx.font = font;
-      ctx.beginPath();
-      roundRect(ctx, box.x0, box.y0, bw, bh, 7);
-      ctx.fillStyle = theme.bg;
-      ctx.globalAlpha = strong ? 0.9 : 0.78;
-      ctx.fill();
-      ctx.strokeStyle = strong && force ? theme.accent : theme.text;
-      ctx.globalAlpha = strong && force ? 0.55 : 0.16;
-      ctx.lineWidth = 1;
-      ctx.stroke();
-      ctx.fillStyle = theme.text;
-      ctx.globalAlpha = strong ? 1 : 0.82;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(label, sx, sy + bh / 2 + 0.5);
+      const cy = top + bh / 2 + 0.5;
+      if (force) {
+        ctx.beginPath();
+        roundRect(ctx, box.x0, box.y0, bw, bh, 8);
+        ctx.fillStyle = theme.bg;
+        ctx.globalAlpha = 0.92;
+        ctx.fill();
+        ctx.strokeStyle = theme.accent;
+        ctx.globalAlpha = 0.6;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      } else {
+        // A background-coloured halo keeps text legible over dots and links.
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = theme.bg;
+        ctx.globalAlpha = 0.85;
+        ctx.lineWidth = hub ? 5 : 4;
+        ctx.strokeText(label, cx, cy);
+      }
+      ctx.fillStyle = theme.text;
+      ctx.globalAlpha = hub || force ? 1 : 0.78;
+      ctx.fillText(label, cx, cy);
     };
-    for (const node of forced) drawLabel(node, true, true);
+    for (const node of forced) drawLabel(node, true);
     let count = 0;
     for (const { node } of ranked) {
       if (count >= maxLabels) break;
       const before = placed.length;
-      drawLabel(node, node.type === 'moc', false);
+      drawLabel(node, false);
       if (placed.length > before) count += 1;
     }
     ctx.globalAlpha = 1;
@@ -482,6 +538,11 @@ export function MemoryGraphRenderer({
     }
 
     const anim = animRef.current;
+    if (anim && focusFollowRef.current) {
+      // The layout may still be moving: aim at where the topic is now.
+      const { width: w, height: h } = latestRef.current;
+      anim.to = focusFit(focusFollowRef.current, w, h);
+    }
     if (anim) {
       const p = clamp((now - anim.start) / anim.duration, 0, 1);
       const e = 1 - Math.pow(1 - p, 3);
@@ -491,10 +552,13 @@ export function MemoryGraphRenderer({
         k: anim.from.k + (anim.to.k - anim.from.k) * e,
       };
       if (p >= 1) animRef.current = null; else again = true;
-    } else if (!viewTouchedRef.current && !sim.settled) {
-      // Follow the settling graph until the reader takes over the view.
+    } else if (!sim.settled && (focusFollowRef.current || !viewTouchedRef.current)) {
+      // Follow the settling graph (or the focused topic) until the reader
+      // takes over the view.
       const { width: w, height: h } = latestRef.current;
-      const fit = fitFor(current.graph.nodes, w, h);
+      const fit = focusFollowRef.current
+        ? focusFit(focusFollowRef.current, w, h)
+        : fitFor(current.graph.nodes, w, h);
       const cur = transformRef.current;
       transformRef.current = {
         x: cur.x + (fit.x - cur.x) * 0.12,
@@ -509,8 +573,6 @@ export function MemoryGraphRenderer({
       setDrawError(error);
       return;
     }
-    const k = transformRef.current.k;
-    setZoomK((prev) => (Math.abs(prev - k) > 0.004 ? k : prev));
     if (again) rafRef.current = requestAnimationFrame(frame);
   }, [draw, fitFor, local]);
 
@@ -547,9 +609,9 @@ export function MemoryGraphRenderer({
     interactionRef.current = null;
     pointersRef.current.clear();
     viewTouchedRef.current = false;
+    focusFollowRef.current = null;
     const fit = fitFor(scene.graph.nodes, width, height);
     transformRef.current = fit;
-    setFitK(fit.k);
     const ids = scene.graph.nodes;
     if (!ids.some((node) => node.id === keyboardRef.current.id)) {
       keyboardRef.current.id = (ids.find((node) => node.id === selectedId) || ids[0])?.id || null;
@@ -568,13 +630,29 @@ export function MemoryGraphRenderer({
     const current = sceneRef.current;
     if (current?.graph) {
       const fit = fitFor(current.graph.nodes, width, height);
-      setFitK(fit.k);
       if (!viewTouchedRef.current) transformRef.current = fit;
     }
     invalidate();
   }, [width, height, scene, fitFor, invalidate]);
 
-  useEffect(() => { invalidate(); }, [hoverId, selectedId, colors, invalidate]);
+  useEffect(() => { invalidate(); }, [hoverId, selectedId, colors, focusIds, invalidate]);
+
+  // Clearing the topic focus stops the view following that topic.
+  useEffect(() => {
+    if (!(focusIds instanceof Set) || !focusIds.size) focusFollowRef.current = null;
+  }, [focusIds]);
+
+  // A focus request (e.g. "show this topic") glides the view onto its notes.
+  useEffect(() => {
+    const current = sceneRef.current;
+    if (!focusNonce || !current?.graph || !(focusIds instanceof Set) || !focusIds.size) return;
+    const members = current.graph.nodes.filter((node) => focusIds.has(node.id));
+    if (!members.length) return;
+    markTouched();
+    focusFollowRef.current = coreOf(members);
+    setTransform(focusFit(members, width, height), true);
+    invalidate();
+  }, [focusNonce, scene]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Non-passive wheel so zooming never scrolls the page behind.
   useEffect(() => {
@@ -633,7 +711,7 @@ export function MemoryGraphRenderer({
   }
 
   function zoomAt(point, factor, animate = true) {
-    viewTouchedRef.current = true;
+    markTouched();
     const base = animRef.current?.to || transformRef.current;
     const nextScale = clamp(base.k * factor, MIN_ZOOM, MAX_ZOOM);
     if (nextScale === base.k) return;
@@ -669,7 +747,7 @@ export function MemoryGraphRenderer({
         startDistance: Math.max(1, pointDistance(a[1], b[1])),
         startTransform: { ...transformRef.current },
       };
-      viewTouchedRef.current = true;
+      markTouched();
       return;
     }
 
@@ -737,7 +815,7 @@ export function MemoryGraphRenderer({
     interaction.moved = true;
 
     if (interaction.kind === 'pan') {
-      viewTouchedRef.current = true;
+      markTouched();
       if (canvasRef.current) canvasRef.current.style.cursor = 'grabbing';
       transformRef.current = {
         ...interaction.startTransform,
@@ -762,7 +840,7 @@ export function MemoryGraphRenderer({
       sim.reheat(0.22);
     }
     interaction.dragging = true;
-    viewTouchedRef.current = true;
+    markTouched();
     invalidate();
   };
 
@@ -817,7 +895,7 @@ export function MemoryGraphRenderer({
     const sx = node.x * t.k + t.x;
     const sy = node.y * t.k + t.y;
     if (sx < 40 || sx > width - 40 || sy < 40 || sy > height - 80) {
-      viewTouchedRef.current = true;
+      markTouched();
       setTransform({ k: t.k, x: width / 2 - node.x * t.k, y: height / 2 - node.y * t.k }, true);
     }
     invalidate();
@@ -907,7 +985,6 @@ export function MemoryGraphRenderer({
   }
 
   const nodeCount = scene?.graph?.nodes.length || 0;
-  const zoomPercent = Math.round((zoomK / Math.max(0.001, fitK)) * 100);
   const label = local ? 'Local note graph' : 'Memory graph';
 
   return (
@@ -935,6 +1012,7 @@ export function MemoryGraphRenderer({
         }}
       />
       <div className="mg-sr-only" aria-live="polite">{announce}</div>
+      {/* Pinch and double-tap need gestures; these give one pointer a way back out. */}
       <div className="mg-graph-controls" role="group" aria-label="Graph zoom controls">
         <button
           type="button"
@@ -942,28 +1020,11 @@ export function MemoryGraphRenderer({
           aria-label="Zoom out"
           title="Zoom out"
           onClick={() => zoomAt({ x: width / 2, y: height / 2 }, 1 / 1.35)}
-          disabled={zoomK <= MIN_ZOOM + 0.001}
         >
           <Minus aria-hidden="true" />
         </button>
-        <button
-          type="button"
-          className="mg-graph-control mg-graph-reset"
-          aria-label={`Fit graph to view. Current zoom ${zoomPercent}%`}
-          title="Fit to view"
-          onClick={resetView}
-        >
-          {zoomPercent}%
-        </button>
-        <button
-          type="button"
-          className="mg-graph-control"
-          aria-label="Zoom in"
-          title="Zoom in"
-          onClick={() => zoomAt({ x: width / 2, y: height / 2 }, 1.35)}
-          disabled={zoomK >= MAX_ZOOM - 0.001}
-        >
-          <Plus aria-hidden="true" />
+        <button type="button" className="mg-graph-control" aria-label="Fit graph to view" title="Fit to view" onClick={resetView}>
+          <Expand aria-hidden="true" />
         </button>
       </div>
     </>
@@ -1077,6 +1138,101 @@ function buildLabelRankMap(nodes = []) {
     .map((node) => ({ node, score: labelScore(node) }))
     .sort((a, b) => b.score - a.score);
   return new Map(ranked.map(({ node }, index) => [node.id, index]));
+}
+
+// The island a group mostly lives on: members within ~2x the median
+// distance from the group's centroid. Notes also filed under a far-away topic
+// stay highlighted but do not drag the framing off the island.
+function coreOf(members) {
+  if (members.length < 4) return members;
+  let cx = 0;
+  let cy = 0;
+  for (const node of members) { cx += node.x; cy += node.y; }
+  cx /= members.length;
+  cy /= members.length;
+  const dist = members.map((node) => Math.hypot(node.x - cx, node.y - cy));
+  const median = [...dist].sort((a, b) => a - b)[Math.floor(dist.length / 2)];
+  const core = members.filter((_, i) => dist[i] <= median * 2.2 + 1);
+  return core.length >= 3 ? core : members;
+}
+
+// White radial sprite, tinted per topic when the region layer is built.
+let regionSprite = null;
+function getRegionSprite() {
+  if (regionSprite) return regionSprite;
+  const size = 64;
+  const sprite = makeCanvas(size, size);
+  const sctx = sprite.getContext('2d');
+  const gradient = sctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  gradient.addColorStop(0, 'rgba(255,255,255,1)');
+  gradient.addColorStop(0.45, 'rgba(255,255,255,0.85)');
+  gradient.addColorStop(1, 'rgba(255,255,255,0)');
+  sctx.fillStyle = gradient;
+  sctx.fillRect(0, 0, size, size);
+  regionSprite = sprite;
+  return sprite;
+}
+
+function makeCanvas(width, height) {
+  if (typeof OffscreenCanvas === 'function') return new OffscreenCanvas(width, height);
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  return canvas;
+}
+
+// Paint each topic's island as one soft, evenly tinted shape: member sprites
+// merge on a scratch layer (so overlaps never darken), the shape is filled
+// with the topic colour, then laid onto the region layer.
+function buildRegionLayer(scene, nodeColors) {
+  const nodes = scene.graph.nodes;
+  if (!nodes.length) return null;
+  const sprite = getRegionSprite();
+  let x0 = Infinity; let y0 = Infinity; let x1 = -Infinity; let y1 = -Infinity;
+  for (const node of nodes) {
+    if (node.x < x0) x0 = node.x;
+    if (node.y < y0) y0 = node.y;
+    if (node.x > x1) x1 = node.x;
+    if (node.y > y1) y1 = node.y;
+  }
+  x0 -= REGION_RADIUS; y0 -= REGION_RADIUS; x1 += REGION_RADIUS; y1 += REGION_RADIUS;
+  const w = x1 - x0;
+  const h = y1 - y0;
+  const scale = Math.min(1, 640 / Math.max(w, h));
+  const cw = Math.ceil(w * scale);
+  const ch = Math.ceil(h * scale);
+  const layer = makeCanvas(cw, ch);
+  const scratch = makeCanvas(cw, ch);
+  const lctx = layer.getContext('2d');
+  const sctx = scratch.getContext('2d');
+  const { clusterOf, clusterKeys } = scene.sim;
+  const members = clusterKeys.map(() => []);
+  for (let i = 0; i < nodes.length; i += 1) members[clusterOf[i]].push(nodes[i]);
+  const d = REGION_RADIUS * 2 * scale;
+  for (const list of members) {
+    if (list.length < REGION_MIN_MEMBERS) continue;
+    const sample = list.find((node) => node.type !== 'moc') || list[0];
+    const color = nodeColors.get(sample.id);
+    if (!color) continue;
+    sctx.globalCompositeOperation = 'source-over';
+    sctx.clearRect(0, 0, cw, ch);
+    for (const node of list) {
+      sctx.drawImage(sprite, (node.x - x0) * scale - d / 2, (node.y - y0) * scale - d / 2, d, d);
+    }
+    sctx.globalCompositeOperation = 'source-in';
+    sctx.fillStyle = color;
+    sctx.fillRect(0, 0, cw, ch);
+    lctx.drawImage(scratch, 0, 0);
+  }
+  return { canvas: layer, x0, y0, w, h };
+}
+
+function focusFit(members, width, height) {
+  return computeRendererFitTransform(members, width, height, {
+    padding: Math.min(96, Math.max(32, Math.min(width, height) * 0.12)),
+    minScale: MIN_ZOOM,
+    maxScale: 1.8,
+  });
 }
 
 function roundRect(ctx, x, y, w, h, r) {

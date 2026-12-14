@@ -12,7 +12,7 @@
 // Only App lives here: it owns top-level graph/note state, persistence wiring,
 // shell navigation state, and mounts the graph, list, and note-panel UI.
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
-import { ArrowLeft, ChevronDown, Pulse, SettingsCog } from '@openai/apps-sdk-ui/components/Icon'
+import { ArrowLeft, ChevronDown, Home, Pulse, SettingsCog, X } from '@openai/apps-sdk-ui/components/Icon'
 import { NOTE_BASE, PALETTE, S } from './constants.js'
 import { CSS } from './theme.js'
 import { makeSharedMemoryStore } from './storage.js'
@@ -38,6 +38,9 @@ import {
 } from './domain.js'
 import { MemoryGraphRenderer, preloadGraphLayoutCache } from './graph/render.jsx'
 import { MemoryList, sortMemoryNodes } from './ui/MemoryList.jsx'
+import { HomeView } from './ui/HomeView.jsx'
+import { Picker } from './ui/Picker.jsx'
+import { buildTopics, relatedMemories } from './ui/overview.js'
 import { EmptyConstellation } from './ui/EmptyConstellation.jsx'
 import { GraphGlyph } from './ui/GraphGlyph.jsx'
 import { ListGlyph } from './ui/ListGlyph.jsx'
@@ -54,18 +57,16 @@ export { makeSharedMemoryStore } from './storage.js'
 
 const HOURS_24 = Array.from({ length: 24 }, (_, value) => String(value).padStart(2, '0'))
 const MINUTES_60 = Array.from({ length: 60 }, (_, value) => String(value).padStart(2, '0'))
+const HOUR_OPTIONS = HOURS_24.map((v) => ({ value: v, label: v }))
+const MINUTE_OPTIONS = MINUTES_60.map((v) => ({ value: v, label: v }))
 
 function Time24Field({ value, onChange }) {
   const [hour = '00', minute = '00'] = String(value || '').split(':')
   return (
     <div className="mg-time24" role="group" aria-labelledby="mg-run-time-label">
-      <select value={hour} onChange={(event) => onChange(`${event.target.value}:${minute}`)} aria-label="Hour, 24-hour clock">
-        {HOURS_24.map((option) => <option key={option} value={option}>{option}</option>)}
-      </select>
+      <Picker value={hour} options={HOUR_OPTIONS} label="Hour, 24-hour clock" onChange={(next) => onChange(`${next}:${minute}`)} />
       <span aria-hidden="true">:</span>
-      <select value={minute} onChange={(event) => onChange(`${hour}:${event.target.value}`)} aria-label="Minute">
-        {MINUTES_60.map((option) => <option key={option} value={option}>{option}</option>)}
-      </select>
+      <Picker value={minute} options={MINUTE_OPTIONS} label="Minute" onChange={(next) => onChange(`${hour}:${next}`)} />
     </div>
   )
 }
@@ -135,7 +136,7 @@ export default function App({ appId, token }) {
   const [revision, setRevision] = useState(null);
   const [status, setStatus] = useState('loading'); // loading | ready | empty | error
   const [errMsg, setErrMsg] = useState('');
-  const [view, setView] = useState('graph'); // graph | list | activity
+  const [view, setView] = useState('graph'); // graph | home | list | activity
   // The gesture hint teaches the graph once; the first touch retires it.
   const [graphTouched, setGraphTouched] = useState(false);
   const [selected, setSelected] = useState(null); // node object
@@ -148,8 +149,10 @@ export default function App({ appId, token }) {
   const [intentError, setIntentError] = useState('');
   const [noteState, setNoteState] = useState({ status: 'idle', md: '', fm: {}, revalidating: false });
   const [hoverId, setHoverId] = useState(null);
+  // A topic the reader asked to see on the graph: its members stay
+  // highlighted until they clear it or click empty space.
+  const [topicFocus, setTopicFocus] = useState({ id: null, ids: null, nonce: 0 });
   const [sortKey, setSortKey] = useState('access_count');
-  const [sortDir, setSortDir] = useState('desc');
   const [legendOpen, setLegendOpen] = useState(() => (
     typeof window === 'undefined' || window.matchMedia('(min-width: 720px)').matches
   ));
@@ -1133,11 +1136,6 @@ export default function App({ appId, token }) {
     try { panelNavRef.current?.close?.(); } catch {}
   }, []);
 
-  const toggleSort = (key) => {
-    if (sortKey === key) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
-    else { setSortKey(key); setSortDir(key === 'title' ? 'asc' : 'desc'); }
-  };
-
   // Switch the Graph/List segmented control, signalling only a real change so
   // Emit only real view changes, not idempotent re-taps.
   const selectView = useCallback((next) => {
@@ -1146,17 +1144,22 @@ export default function App({ appId, token }) {
     if (changed) window.mobius.signal('memory_view_toggled', { view: next });
   }, [view]);
 
-  const legendItems = useMemo(() => {
-    if (!graph) return [];
-    const items = [];
-    const byId = {};
-    for (const n of graph.nodes) byId[n.id] = n;
-    for (const slug of Object.keys(mocColors).sort()) {
-      const node = byId[slug];
-      items.push({ slug, label: node ? (node.title || slug) : slug, color: mocColors[slug] });
-    }
-    return items;
-  }, [graph, mocColors]);
+  const topics = useMemo(
+    () => (graph ? buildTopics(graph.nodes, { readsOf: (n) => effectiveReadCount(n, usageCounts) }) : []),
+    [graph, usageCounts],
+  );
+  const topicColor = useCallback((slug) => mocColors[slug] || cssVar('--muted'), [mocColors]);
+
+  const focusTopic = useCallback((topic) => {
+    if (!topic) { setTopicFocus((f) => ({ id: null, ids: null, nonce: f.nonce })); return; }
+    const ids = new Set([topic.id, ...topic.notes.map((n) => n.id)]);
+    setTopicFocus((f) => ({ id: topic.id, ids, nonce: f.nonce + 1 }));
+  }, []);
+
+  const showTopicOnGraph = useCallback((topic) => {
+    focusTopic(topic);
+    selectView('graph');
+  }, [focusTopic, selectView]);
 
   const counts = useMemo(() => {
     const c = { note: 0, moc: 0 };
@@ -1164,7 +1167,14 @@ export default function App({ appId, token }) {
     return c;
   }, [graph]);
   const selectedUpdated = relDate(noteState.fm.updated);
+  const relatedNotes = useMemo(
+    () => relatedMemories(graph, selected?.id, selected?.type === 'moc' ? 12 : 8, (n) => effectiveReadCount(n, usageCounts)),
+    [graph, selected, usageCounts],
+  );
   const noteSummary = String(selected?.description || '').trim();
+  const selectedTopic = selected?.type !== 'moc' && Array.isArray(selected?.mocs)
+    ? nodesById.get(selected.mocs[0])
+    : null;
   const visibleAgentGroups = agentGroups || [];
   const agentSlots = [
     { mode: primaryAgentMode, provider: agentProvider, model: agentModel },
@@ -1221,9 +1231,9 @@ export default function App({ appId, token }) {
           <span style={{ ...S.brandDot, display: 'none' }}><span style={S.brandDotCore} /></span>
           <div style={{ minWidth: 0 }}>
             <div style={S.subtitle}>
-              {status === 'ready'
+              {view === 'graph' && status === 'ready'
                 ? `${counts.note + counts.moc} notes · ${graph.edges.length} links`
-                : 'What the agent knows'}
+                : 'Memory'}
             </div>
           </div>
         </div>
@@ -1254,6 +1264,17 @@ export default function App({ appId, token }) {
               aria-label="Graph view"
             >
               <GraphGlyph /> <span className="mg-tgl-label">Graph</span>
+            </button>
+            <button
+              type="button"
+              className="mg-tgl"
+              style={{ ...S.toggleBtn, ...(view === 'home' ? S.toggleActive : {}) }}
+              onClick={() => selectView('home')}
+              aria-pressed={view === 'home'}
+              aria-label="Home"
+            >
+              <Home width={14} height={14} aria-hidden="true" style={{ marginRight: 5 }} />
+              <span className="mg-tgl-label">Home</span>
             </button>
             <button
               type="button"
@@ -1372,22 +1393,23 @@ export default function App({ appId, token }) {
                           }}
                         />
                         {scheduleTzSupported && (
-                          <select
-                            id="mg-run-tz"
-                            aria-label="Time zone"
+                          <Picker
+                            className="mg-tz-picker"
+                            label="Time zone"
+                            searchable
                             value={scheduleTz}
-                            onChange={(event) => {
-                              setScheduleTz(event.target.value);
+                            options={[
+                              { value: 'server', label: `Server — ${serverTzName}` },
+                              ...scheduleZones.zones.map((zone) => ({
+                                value: zone,
+                                label: `${zone}${zone === scheduleZones.device ? ' (this device)' : ''}`,
+                              })),
+                            ]}
+                            onChange={(next) => {
+                              setScheduleTz(next);
                               setScheduleMessage('');
                             }}
-                          >
-                            <option value="server">Server — {serverTzName}</option>
-                            {scheduleZones.zones.map((zone) => (
-                              <option key={zone} value={zone}>
-                                {zone}{zone === scheduleZones.device ? ' (this device)' : ''}
-                              </option>
-                            ))}
-                          </select>
+                          />
                         )}
                       </div>
                     )}
@@ -1543,7 +1565,9 @@ export default function App({ appId, token }) {
                 radiusForNode={radiusForNode}
                 onNodeClick={(n) => openPanel(n, { resetLocalDepth: true })}
                 onNodeHover={(n) => setHoverId(n ? n.id : null)}
-                onBackgroundClick={closePanel}
+                onBackgroundClick={() => { closePanel(); focusTopic(null); }}
+                focusIds={topicFocus.ids}
+                focusNonce={topicFocus.nonce}
               />
             ) : (
               <div style={S.center}>
@@ -1557,11 +1581,11 @@ export default function App({ appId, token }) {
               className={`mg-graph-hint${graphTouched ? ' is-dismissed' : ''}`}
               aria-hidden={graphTouched ? 'true' : undefined}
             >
-              <span className="mg-hint-pointer">Drag to pan · scroll or use the buttons to zoom · select a node</span>
-              <span className="mg-hint-touch">Drag · pinch or buttons to zoom · tap a node</span>
+              <span className="mg-hint-pointer">Drag to pan · scroll to zoom · drag a note to move it</span>
+              <span className="mg-hint-touch">Drag · pinch, double-tap or buttons to zoom · tap a note</span>
             </div>
 
-            {legendItems.length > 0 && (
+            {topics.length > 0 && (
               <div style={S.legend} className={`mg-legend${legendOpen ? ' is-open' : ''}`}>
                 <button
                   type="button"
@@ -1570,30 +1594,31 @@ export default function App({ appId, token }) {
                   aria-expanded={legendOpen}
                   aria-controls="mg-legend-body"
                 >
-                  <span>Map colors</span>
-                  <span className="mg-legend-count">{Math.min(12, legendItems.length) + 1}</span>
+                  <span>{topicFocus.id ? (nodesById.get(topicFocus.id)?.title || 'Topic') : 'Topics'}</span>
+                  <span className="mg-legend-count">{topics.length}</span>
                   <ChevronDown className="mg-legend-chevron" aria-hidden="true" />
                 </button>
                 <div id="mg-legend-body" className="mg-legend-body mg-scroll">
-                  <div style={S.legendRow}>
-                    <span style={{ ...S.legendSwatch, background: 'var(--accent)' }} />
-                    <span style={S.legendLabel}>Hub (MOC)</span>
-                  </div>
-                  {legendItems.slice(0, 12).map((it) => (
+                  {topicFocus.id && (
+                    <button type="button" style={S.legendRow} className="mg-legend-row mg-legend-clear" onClick={() => focusTopic(null)}>
+                      <X aria-hidden="true" />
+                      <span style={S.legendLabel}>Show all topics</span>
+                    </button>
+                  )}
+                  {topics.map((topic) => (
                     <button
                       type="button"
-                      key={it.slug}
+                      key={topic.id}
                       style={S.legendRow}
-                      className="mg-legend-row"
-                      onMouseEnter={() => setHoverId(it.slug)}
+                      className={`mg-legend-row${topicFocus.id === topic.id ? ' is-active' : ''}`}
+                      aria-pressed={topicFocus.id === topic.id}
+                      onMouseEnter={() => setHoverId(topic.id)}
                       onMouseLeave={() => setHoverId(null)}
-                      onClick={() => {
-                        const n = graph.nodes.find((x) => x.id === it.slug);
-                        if (n) openPanel(n);
-                      }}
+                      onClick={() => focusTopic(topicFocus.id === topic.id ? null : topic)}
                     >
-                      <span style={{ ...S.legendSwatch, background: it.color }} />
-                      <span style={S.legendLabel}>{it.label}</span>
+                      <span style={{ ...S.legendSwatch, background: topicColor(topic.id) }} />
+                      <span style={S.legendLabel}>{topic.title}</span>
+                      <span className="mg-legend-n">{topic.count}</span>
                     </button>
                   ))}
                 </div>
@@ -1602,14 +1627,30 @@ export default function App({ appId, token }) {
           </div>
         )}
 
+        {status === 'ready' && view === 'home' && (
+          <HomeView
+            store={store}
+            graph={graph}
+            topics={topics}
+            usageCounts={usageCounts}
+            colorForNode={colorForNode}
+            topicColor={topicColor}
+            onOpenNode={openPanel}
+            onShowTopic={showTopicOnGraph}
+            onOpenActivity={() => selectView('activity')}
+            searchShortcut={!selected && !settingsOpen}
+          />
+        )}
+
         {status === 'ready' && view === 'list' && (
           <MemoryList
             nodes={graph.nodes}
             usageCounts={usageCounts}
             sortKey={sortKey}
-            sortDir={sortDir}
-            onSort={toggleSort}
+            onSort={setSortKey}
             colorForNode={colorForNode}
+            topics={topics}
+            topicColor={topicColor}
             onOpenNode={openPanel}
           />
         )}
@@ -1620,6 +1661,7 @@ export default function App({ appId, token }) {
             graph={graph}
             colorForNode={colorForNode}
             onOpenNode={openPanel}
+            onOpenSettings={() => { setSettingsSection('agents'); setSettingsOpen(true); }}
           />
         )}
       </main>
@@ -1679,7 +1721,12 @@ export default function App({ appId, token }) {
                 <div style={{ minWidth: 0 }}>
                   <div style={S.panelTitle} id="mg-panel-title">{selected.title || selected.id}</div>
                   <div style={S.panelMetaLine}>
-                    <span>{selected.type === 'moc' ? 'Hub' : 'Note'}</span>
+                    {selected.type === 'moc' ? <span>Topic</span> : selectedTopic ? (
+                      <button type="button" className="mg-topic-chip" onClick={() => openPanel(selectedTopic)}>
+                        <i style={{ background: topicColor(selectedTopic.id) }} aria-hidden="true" />
+                        {selectedTopic.title || selectedTopic.id}
+                      </button>
+                    ) : <span>Not filed</span>}
                     <span>{effectiveReadCount(selected, usageCounts)} reads</span>
                     {noteState.status === 'ready' && (
                       <span>{Array.from(noteState.md).length.toLocaleString()} characters</span>
@@ -1794,14 +1841,32 @@ export default function App({ appId, token }) {
                   {noteState.status === 'ready' && (
                     <>
                       {noteSummary && (
-                        <section className="mg-note-summary" aria-labelledby="mg-note-summary-heading">
-                          <h2 id="mg-note-summary-heading">Summary</h2>
+                        <section
+                          className="mg-note-summary"
+                          aria-labelledby="mg-note-summary-heading"
+                          style={{ '--topic': selected.type === 'moc' ? topicColor(selected.id) : colorForNode(selected) }}
+                        >
+                          <h2 id="mg-note-summary-heading">In short</h2>
                           <p>{noteSummary}</p>
                         </section>
                       )}
                       {noteHtml != null
                         ? <div dangerouslySetInnerHTML={{ __html: noteHtml }} />
                         : <pre style={S.pre}>{noteState.md}</pre>}
+                      {relatedNotes.length > 0 && (
+                        <section className="mg-related" aria-labelledby="mg-related-title">
+                          <h3 id="mg-related-title">{selected.type === 'moc' ? 'In this topic' : 'Linked memories'}</h3>
+                          {relatedNotes.map((node) => (
+                            <button type="button" key={node.id} className="mg-home-row" onClick={() => openPanel(node)}>
+                              <span className="mg-home-dot" style={{ background: colorForNode(node) }} aria-hidden="true" />
+                              <span className="mg-home-row-main">
+                                <span className="mg-home-row-title">{node.title || node.id}</span>
+                                {node.description ? <span className="mg-home-row-sub">{node.description}</span> : null}
+                              </span>
+                            </button>
+                          ))}
+                        </section>
+                      )}
                       <SupportingChats
                         refs={selected?.source_refs}
                         onOpenChat={openSupportingChat}

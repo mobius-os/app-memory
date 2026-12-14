@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { bundleModule } from './test-deps.mjs'
 import { canReorderAgentSlots, reorderAgentSlots } from '../ui/backgroundAgentOrder.js'
@@ -435,7 +435,10 @@ test('buildLocalGraphData returns a depth-limited neighborhood', () => {
 
 test('screen labels keep global graph selective at low zoom', () => {
   assert.equal(shouldShowScreenLabel({ id: 'hub', type: 'moc' }, 0.2, 0, { mode: 'global', compact: true }), true)
-  assert.equal(shouldShowScreenLabel({ id: 'hub', type: 'moc' }, 0.2, 1, { mode: 'global', compact: true }), false)
+  // Topic names may all show once zoom reaches the readable floor: the
+  // renderer drops any label that would overlap another.
+  assert.equal(shouldShowScreenLabel({ id: 'hub', type: 'moc' }, 0.2, 1, { mode: 'global', compact: true }), true)
+  assert.equal(shouldShowScreenLabel({ id: 'hub', type: 'moc' }, 0.15, 1, { mode: 'global', compact: true }), false)
   assert.equal(shouldShowScreenLabel({ id: 'plain' }, 0.89, 0, { mode: 'global' }), false)
   assert.equal(shouldShowScreenLabel({ id: 'plain' }, 1.1, 5, { mode: 'global' }), true)
   assert.equal(shouldShowScreenLabel({ id: 'plain' }, 1.1, 6, { mode: 'global' }), false)
@@ -1383,4 +1386,13 @@ test('store subscribe paints cached value first when offline, before any network
   assert.ok(seen.length >= 1, 'cached value painted even though network is down')
   assert.match(seen[0], /seed/)
   unsub()
+})
+
+test('every ui and graph module ships in source_files', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../mobius.json', import.meta.url), 'utf8'))
+  for (const dir of ['ui', 'graph']) {
+    for (const name of readdirSync(new URL(`../${dir}/`, import.meta.url))) {
+      if (/\.(m?js|jsx)$/.test(name)) assert.ok(manifest.source_files.includes(`${dir}/${name}`), `${dir}/${name}`)
+    }
+  }
 })
