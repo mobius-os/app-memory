@@ -3597,7 +3597,10 @@ def _apply_normalized_proposal(
       source.is_symlink() or not source.is_file()
       or target.is_symlink() or not target.is_file()
     ):
-      raise ValueError("proposed graph link has a missing endpoint")
+      # A link to a note that does not exist cannot be added; skipping it
+      # changes nothing else, so the batch's other edits still stand.
+      _log(f"skipped proposed graph link with a missing endpoint: {source_rel} -> {target_rel}")
+      continue
     text = source.read_text(encoding="utf-8")
     target_id = Path(target_rel).stem
     linked = {
@@ -3626,7 +3629,11 @@ def _apply_normalized_proposal(
     else:
       next_text = text.rstrip() + f"\n\n- [[{target_id}]] — {link['cue']}\n"
     if len(next_text.encode("utf-8")) > MAX_NOTE_BYTES:
-      raise ValueError("graph link would make a routing document too large")
+      raise ProposalValidationError(
+        "routing_document_too_large",
+        "graph link would make a routing document too large",
+        path=source_rel,
+      )
     source.write_text(next_text, encoding="utf-8")
     changed.append(source_rel)
   deleted_ids = {Path(rel).stem for rel in delete_paths}
@@ -4409,8 +4416,8 @@ def _consolidate_batches(
           )
         )
       except ProposalValidationError as exc:
-        if exc.code not in {"topology_regression", "invalid_graph"}:
-          raise
+        # The batch was rolled back, so a defect found while applying it
+        # rejects only this item; tonight's other work still publishes.
         rejection_reason = exc.code
         rejection_detail = str(exc)
         if candidate_outcome.attempted_agents:
@@ -5037,6 +5044,7 @@ async def run() -> int:
         "previous_commit": run_previous_commit,
         "commit": previous.get("commit") if previous else None,
         "error_class": type(exc).__name__,
+        "error_message": str(exc)[:500],
       }
       if isinstance(exc, ProposalValidationError):
         failure.update({

@@ -118,3 +118,22 @@ def test_later_contextual_failure_rolls_back_earlier_link_update(graph):
     writer._apply_validated_proposal(graph,p,baseline=writer.build_graph(graph,usage={}))
   assert root.read_bytes()==old_root
   assert (graph/'mocs/preferences.md').read_bytes()==old_map
+
+
+def test_link_to_a_missing_note_is_skipped_and_the_batch_still_applies(graph):
+  before=(graph/'index.md').read_text()
+  p=normalize(proposal(updates=[{'path':'notes/time.md','content':note('Prefers evening sessions; supersedes mornings','chat:old, chat:c01')}],
+    links=[{'from':'index.md','to':'notes/gone.md','cue':'Nothing there'},
+           {'from':'index.md','to':'notes/time.md','cue':'Session timing'}]))
+  writer._apply_validated_proposal(graph,p,baseline=writer.build_graph(graph,usage={}))
+  assert 'evening' in (graph/'notes/time.md').read_text()
+  assert (graph/'index.md').read_text()==before.rstrip()+'\n\n- [[time]] — Session timing\n'
+  assert '[[gone]]' not in (graph/'index.md').read_text()
+
+
+def test_oversized_routing_document_is_a_proposal_defect_not_a_run_failure(graph,monkeypatch):
+  monkeypatch.setattr(writer,'MAX_NOTE_BYTES',len((graph/'index.md').read_bytes())+5)
+  p=normalize(proposal(links=[{'from':'index.md','to':'notes/time.md','cue':'Session timing'}]))
+  with pytest.raises(writer.ProposalValidationError) as raised:
+    writer._apply_normalized_proposal(graph,p)
+  assert raised.value.code=='routing_document_too_large'
