@@ -23,7 +23,6 @@ import {
   cssVar,
   effectiveReadCount,
   escapeHtml,
-  hashStr,
   memoryNoteIntent,
   neutralizeMemoryMarkdown,
   nodeRadius,
@@ -37,7 +36,7 @@ import {
   stripFrontmatter,
   timeToDailyCron,
 } from './domain.js'
-import { MemoryGraphRenderer } from './graph/render.jsx'
+import { MemoryGraphRenderer, preloadGraphLayoutCache } from './graph/render.jsx'
 import { MemoryList, sortMemoryNodes } from './ui/MemoryList.jsx'
 import { EmptyConstellation } from './ui/EmptyConstellation.jsx'
 import { GraphGlyph } from './ui/GraphGlyph.jsx'
@@ -90,7 +89,6 @@ export {
   computeRendererFitTransform,
   layoutRendererGraphData,
   normalizeRendererGraphData,
-  rendererLayoutBudget,
 } from './graph/render.jsx'
 
 const AGENT_PROVIDER_META = [
@@ -266,6 +264,10 @@ export default function App({ appId, token }) {
     [token],
   );
 
+  // Start reading the saved graph layout while graph.json loads, so the graph
+  // opens on its finished layout instead of settling from scratch.
+  useEffect(() => { preloadGraphLayoutCache(); }, []);
+
   // Reads are counted by the recall path as soon as a read completes. Keep the
   // immutable graph revision pinned, but subscribe to that small mutable ledger
   // so the open viewer reflects new reads without waiting for nightly publish.
@@ -408,9 +410,19 @@ export default function App({ appId, token }) {
       if (Array.isArray(n.mocs)) for (const m of n.mocs) mocSlugs.add(m);
     }
     // Sort for determinism so colors don't reshuffle between loads.
-    const sorted = [...mocSlugs].sort();
+    // Largest topics take distinct palette colours first, so the islands
+    // that dominate the map never share a colour; ties sort by slug so the
+    // assignment is stable between loads of the same graph.
+    const members = new Map();
+    for (const n of graph.nodes) {
+      const primary = n.type === 'moc' ? n.id : (Array.isArray(n.mocs) && n.mocs[0]);
+      if (primary) members.set(primary, (members.get(primary) || 0) + 1);
+    }
+    const sorted = [...mocSlugs].sort((a, b) => (
+      (members.get(b) || 0) - (members.get(a) || 0) || (a < b ? -1 : a > b ? 1 : 0)
+    ));
     sorted.forEach((slug, i) => {
-      map[slug] = PALETTE[hashStr(slug) % PALETTE.length] || PALETTE[i % PALETTE.length];
+      map[slug] = PALETTE[i % PALETTE.length];
     });
     return map;
   }, [graph]);

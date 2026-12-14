@@ -278,6 +278,10 @@ export function shouldShowScreenLabel(node = {}, scale = 1, labelRank = 0, opts 
   }
 
   const compact = opts.compact === true;
+  // Topics are laid out as separate islands and the renderer drops any label
+  // that would overlap another, so every hub may name its island once the
+  // map is large enough to read.
+  if (isHub && scale >= (compact ? 0.42 : 0.5)) return true;
   if (scale < 0.9) return isHub && labelRank < (compact ? 1 : 4);
   if (scale < 1.25) return labelRank < (compact ? 2 : 6);
   if (scale < 1.7) return labelRank < (compact ? 6 : 14);
