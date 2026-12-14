@@ -76,6 +76,7 @@
     "graph/simulation.mjs",
     "ui/HomeView.jsx",
     "ui/overview.js",
+    "ui/useShared.js",
     "ui/Picker.jsx",
     "ui/MemoryList.jsx",
     "ui/EmptyConstellation.jsx",

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { bundleModule } from './test-deps.mjs'
 import { canReorderAgentSlots, reorderAgentSlots } from '../ui/backgroundAgentOrder.js'
@@ -1386,4 +1386,13 @@ test('store subscribe paints cached value first when offline, before any network
   assert.ok(seen.length >= 1, 'cached value painted even though network is down')
   assert.match(seen[0], /seed/)
   unsub()
+})
+
+test('every ui and graph module ships in source_files', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../mobius.json', import.meta.url), 'utf8'))
+  for (const dir of ['ui', 'graph']) {
+    for (const name of readdirSync(new URL(`../${dir}/`, import.meta.url))) {
+      if (/\.(m?js|jsx)$/.test(name)) assert.ok(manifest.source_files.includes(`${dir}/${name}`), `${dir}/${name}`)
+    }
+  }
 })
