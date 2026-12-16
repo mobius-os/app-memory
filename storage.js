@@ -346,6 +346,13 @@ export function makeSharedMemoryStore({
     return entry;
   }
 
+  // A cache can open successfully but fail while reading an entry.
+  // Treat it as a miss so the live read can still answer.
+  async function readCached(key) {
+    try { return await (await cache()).read(key); }
+    catch { return null; }
+  }
+
   // Read-through: cached value first (instant, offline), revalidated in the
   // background. Returns { body, present, fromCache, error }. `error` is set only
   // when there is NO cached value AND the network failed — the genuine
@@ -353,7 +360,7 @@ export function makeSharedMemoryStore({
   // cached value already answered).
   async function read(path, opts = {}) {
     const key = url(path, opts);
-    const cached = await (await cache()).read(key);
+    const cached = await readCached(key);
     if (cached) {
       fetchThrough(path, opts).catch(() => {}); // revalidate; poller delivers fresh data
       return { ...cached, fromCache: true, error: null };
@@ -398,7 +405,8 @@ export function makeSharedMemoryStore({
     let activeCacheOwner = null;
 
     function deliver(body, present, error) {
-      last = body;
+      // An initial error is not a confirmed absence (404 also has a null body).
+      last = error ? undefined : body;
       try { cb({ body, present, error: error || null }); }
       catch { /* a subscriber throwing must not kill the poller */ }
     }
@@ -429,13 +437,15 @@ export function makeSharedMemoryStore({
     }
 
     async function init() {
-      const cached = await (await cache()).read(url(path, opts));
+      const cached = await readCached(url(path, opts));
       if (!alive) return;
       if (cached) {
         // Cached value paints instantly (offline-capable); then revalidate so an
         // agent write since last open is merged in.
         deliver(cached.body, cached.present, null);
-        revalidate();
+        // schedule() runs when init settles. Do not let a timer overtake
+        // this first refresh and deliver an older body after a newer one.
+        if (alive) await revalidate();
       } else {
         // Nothing cached: the first read IS the revalidation.
         onRevalidate(true);
