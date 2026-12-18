@@ -811,7 +811,6 @@ export default function App({ appId, token }) {
       setAgentMessage(err.message || 'Could not load agent settings.');
       if (!settingsLoaded) {
         setSettingsStatus('error');
-        setSettingsMessage(err.message || 'Could not load settings.');
       }
     }
   }, [appId, authHeaders]);
