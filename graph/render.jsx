@@ -1004,7 +1004,16 @@ export function MemoryGraphRenderer({
         onPointerLeave={onPointerLeave}
         onDoubleClick={(event) => zoomAt(pointFromClient(event.clientX, event.clientY), 1.6)}
         onKeyDown={onKeyDown}
-        onFocus={() => invalidate()}
+        onFocus={(event) => {
+          // Keyboard focus shows the note ring at once, rather than a frame
+          // around the whole pane, so Tab never lands on an unmarked graph.
+          if (event.currentTarget.matches(':focus-visible')) {
+            const kb = keyboardRef.current;
+            if (!kb.id) kb.id = sceneRef.current?.graph?.nodes[0]?.id || null;
+            kb.visible = Boolean(kb.id);
+          }
+          invalidate();
+        }}
         onBlur={() => {
           keyboardRef.current.visible = false;
           if (!pointersRef.current.size) latestRef.current.onNodeHover?.(null);
