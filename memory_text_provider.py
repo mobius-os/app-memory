@@ -7,8 +7,10 @@ import os
 import re
 import signal
 import shutil
+import stat
 import subprocess
 import tempfile
+import time
 from dataclasses import dataclass
 
 
@@ -27,6 +29,24 @@ CONFINED_SYSTEM_PROMPT = (
   "Follow the task in the user message exactly and reply with only the output "
   "it asks for."
 )
+# Prompt caching through Claude Code. The CLI marks a cache breakpoint at the
+# end of the system prompt and at the end of the last message, and nowhere in
+# between, so a prompt sent as one string is reused only when it is
+# byte-identical: every nightly writer call wrote ~100K tokens to the cache
+# and read none back. A caller with text that repeats across calls passes it
+# as `stable_prefix`; it travels as its own first content block with its own
+# one-hour breakpoint (same user role, so its trust level is unchanged), and
+# later calls within the hour read it at a small fraction of the input price.
+# The per-call remainder is never reused, so its write uses the 5-minute TTL,
+# which costs 1.25x instead of the 2x of the 1-hour TTL a subscription uses by
+# default. Pinning the prompt TTL keeps the one-hour block legal: the API
+# rejects a 1-hour breakpoint after a 5-minute one, and the CLI's own system
+# breakpoint comes first.
+CLAUDE_CACHE_ENV = {
+  "CLAUDE_CODE_PROMPT_CACHE_TTL": "1h",
+  "CLAUDE_CODE_MESSAGES_PROMPT_CACHE_TTL": "5m",
+}
+STABLE_PREFIX_SEPARATOR = "\n\n"
 
 
 @dataclass(frozen=True)
@@ -204,6 +224,47 @@ def _claude_result(stdout: str) -> tuple[str, dict | None, float | None] | None:
   return payload["result"], _numeric_usage(payload.get("usage")), cost
 
 
+def _claude_stream_result(
+  stdout: str,
+) -> tuple[str, dict | None, float | None, bool] | None:
+  """The final `result` event of a stream-json run, plus its error flag."""
+  raw_line = _final_event(stdout)
+  parsed = _claude_result(raw_line) if raw_line else None
+  if parsed is None:
+    return None
+  return (*parsed, bool(json.loads(raw_line).get("is_error")))
+
+
+def _final_event(stdout: str) -> str | None:
+  """The line holding a stream-json run's final `result` event."""
+  for raw_line in reversed(stdout.splitlines()):
+    try:
+      event = json.loads(raw_line)
+    except (TypeError, ValueError):
+      continue
+    if isinstance(event, dict) and event.get("type") == "result":
+      return raw_line
+  return None
+
+
+def _stable_message(stable_prefix: str, prompt: str) -> str:
+  """One stream-json user turn: the cached stable block, then this call's text."""
+  return json.dumps({
+    "type": "user",
+    "message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": stable_prefix,
+          "cache_control": {"type": "ephemeral", "ttl": "1h"},
+        },
+        {"type": "text", "text": prompt},
+      ],
+    },
+  }, ensure_ascii=False) + "\n"
+
+
 def _auth_dir(variable: str, provider: str) -> str:
   """Where a provider CLI keeps its login: explicit env, else the instance's.
 
@@ -232,6 +293,28 @@ def available_provider(requested: str = "auto") -> str | None:
   return None
 
 
+def _work_dir() -> str:
+  """The one empty private folder every confined call runs in.
+
+  Claude Code tells some models their working folder ahead of the prompt, so a
+  folder per call would keep them from ever reading the cached block. The
+  calls have no tools, so nothing is written here. A folder someone else could
+  have prepared is refused: the CLI reads instructions from where it runs.
+  """
+  path = os.path.join(tempfile.gettempdir(), f"memory-agent-{os.getuid()}")
+  try:
+    os.mkdir(path, 0o700)
+  except FileExistsError:
+    pass
+  info = os.lstat(path)
+  if (
+    not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+    or stat.S_IMODE(info.st_mode) & 0o077
+  ):
+    raise OSError(f"{path} is not a private folder")
+  return path
+
+
 def run_text(
   provider: str,
   prompt: str,
@@ -239,9 +322,19 @@ def run_text(
   model: object = None,
   effort: object = None,
   timeout: int = 90,
+  stable_prefix: str | None = None,
 ) -> TextResult:
-  """Return confined text plus a typed failure suitable for run-scoped health."""
+  """Return confined text plus a typed failure suitable for run-scoped health.
+
+  ``stable_prefix`` is text the caller repeats verbatim across calls (task
+  instructions, a catalogue). The model reads it before ``prompt``; Claude
+  caches it as its own block and Codex sees it as the start of the prompt,
+  where its automatic prefix cache applies.
+  """
   provider = (provider or "").strip().lower()
+  started = time.monotonic()
+  stable_prefix = stable_prefix or None
+  stdin_text = prompt
   if provider == "claude":
     executable = os.environ.get("CLAUDE_CLI_PATH") or shutil.which("claude")
     if not executable:
@@ -253,10 +346,17 @@ def run_text(
       if key in ("PATH", "HOME", "LANG", "LC_ALL")
     }
     env["CLAUDE_CONFIG_DIR"] = _auth_dir("CLAUDE_CONFIG_DIR", "claude")
-    cmd = [
-      executable, "-p", "--tools", "", "--output-format", "json",
-      "--system-prompt", CONFINED_SYSTEM_PROMPT,
-    ]
+    env.update(CLAUDE_CACHE_ENV)
+    cmd = [executable, "-p", "--tools", ""]
+    if stable_prefix:
+      cmd += [
+        "--input-format", "stream-json", "--output-format", "stream-json",
+        "--verbose",
+      ]
+      stdin_text = _stable_message(stable_prefix, prompt)
+    else:
+      cmd += ["--output-format", "json"]
+    cmd += ["--system-prompt", CONFINED_SYSTEM_PROMPT]
     if model:
       cmd += ["--model", str(model)]
     normalized_effort = str(effort or "").strip().lower()
@@ -293,47 +393,63 @@ def run_text(
         f"model_reasoning_effort={json.dumps(normalized_effort)}",
       ))
     cmd.append("-")
+    if stable_prefix:
+      stdin_text = stable_prefix + STABLE_PREFIX_SEPARATOR + prompt
   else:
     return TextResult(
       None, ProviderFailure("unsupported_provider", True, "provider"),
     )
 
   try:
-    with tempfile.TemporaryDirectory(prefix="memory-agent-") as cwd:
-      proc = subprocess.Popen(
-        cmd,
-        cwd=cwd,
-        env=env,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        start_new_session=True,
-      )
-      _ACTIVE_PROCESS_GROUPS.add(proc.pid)
+    proc = subprocess.Popen(
+      cmd,
+      cwd=_work_dir(),
+      env=env,
+      stdin=subprocess.PIPE,
+      stdout=subprocess.PIPE,
+      stderr=subprocess.PIPE,
+      text=True,
+      start_new_session=True,
+    )
+    _ACTIVE_PROCESS_GROUPS.add(proc.pid)
+    try:
       try:
-        try:
-          stdout, stderr = proc.communicate(prompt, timeout=timeout)
-        except subprocess.TimeoutExpired:
-          _kill_process_group(proc.pid)
-          proc.communicate()
-          return TextResult(None, ProviderFailure("timeout"))
-      finally:
-        _ACTIVE_PROCESS_GROUPS.discard(proc.pid)
+        stdout, stderr = proc.communicate(stdin_text, timeout=timeout)
+      except subprocess.TimeoutExpired:
+        _kill_process_group(proc.pid)
+        proc.communicate()
+        return TextResult(None, ProviderFailure("timeout"))
+    finally:
+      _ACTIVE_PROCESS_GROUPS.discard(proc.pid)
   except OSError:
     return TextResult(
       None, ProviderFailure("provider_unavailable", True, "provider"),
     )
-  if proc.returncode != 0:
+  streamed = provider == "claude" and bool(stable_prefix)
+  final = _claude_stream_result(stdout or "") if streamed else None
+  if proc.returncode != 0 or (final and final[3]):
+    # A stream also carries the model's own text, which may quote a note about
+    # a "usage limit"; only the CLI's final report says why the call failed.
+    evidence = final[0] if final else stdout or ""
+    if final and _cache_request_rejected(f"{stderr}\n{evidence}"):
+      # A CLI or API change refused the cached block: the call still works
+      # as one uncached prompt, which is what Memory sent before caching.
+      return run_text(
+        provider, stable_prefix + STABLE_PREFIX_SEPARATOR + prompt,
+        model=model, effort=effort,
+        timeout=max(1, int(timeout - (time.monotonic() - started))),
+      )
     return TextResult(
       None,
-      classify_process_failure(
-        proc.returncode, stdout or "", stderr or "",
-      ),
+      classify_process_failure(proc.returncode or 1, evidence, stderr or ""),
     )
   usage = None
   cost_usd = None
-  if provider == "claude":
+  if streamed:
+    if final is None:
+      return TextResult(None, ProviderFailure("invalid_output"))
+    value, usage, cost_usd, _is_error = final
+  elif provider == "claude":
     parsed = _claude_result(stdout or "")
     if parsed is None:
       return TextResult(None, ProviderFailure("invalid_output"))
@@ -344,12 +460,21 @@ def run_text(
   value = value.strip()
   if not value:
     return TextResult(None, ProviderFailure("empty_output"))
-  return TextResult(value, receipt={
-    "input_chars": len(prompt),
+  receipt = {
+    "input_chars": len(prompt) + (
+      len(stable_prefix) + len(STABLE_PREFIX_SEPARATOR) if stable_prefix else 0
+    ),
     "output_chars": len(value),
     "usage": usage,
     "cost_usd": cost_usd,
-  })
+  }
+  if stable_prefix:
+    receipt["stable_chars"] = len(stable_prefix)
+  return TextResult(value, receipt=receipt)
+
+
+def _cache_request_rejected(evidence: str) -> bool:
+  return "cache_control" in str(evidence or "")
 
 
 def json_object(text: str | None) -> dict | None:
