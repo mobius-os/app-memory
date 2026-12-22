@@ -12,7 +12,7 @@
 // Only App lives here: it owns top-level graph/note state, persistence wiring,
 // shell navigation state, and mounts the graph, list, and note-panel UI.
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
-import { ArrowLeft, ChevronDown, Home, Pulse, SettingsCog, X } from '@openai/apps-sdk-ui/components/Icon'
+import { ArrowLeft, Compass, Search, SettingsCog, X } from '@openai/apps-sdk-ui/components/Icon'
 import { NOTE_BASE, PALETTE, S } from './constants.js'
 import { CSS } from './theme.js'
 import { makeSharedMemoryStore } from './storage.js'
@@ -29,6 +29,7 @@ import {
   nodeRadius,
   parseDailyCronTime,
   parseFrontmatter,
+  readerSections,
   relDate,
   renderWikiLinks,
   restrictNoteHtml,
@@ -39,12 +40,10 @@ import {
 } from './domain.js'
 import { MemoryGraphRenderer, preloadGraphLayoutCache } from './graph/render.jsx'
 import { MemoryList, sortMemoryNodes } from './ui/MemoryList.jsx'
-import { HomeView } from './ui/HomeView.jsx'
+import { HomeView, NoteRow, SearchDrawer } from './ui/HomeView.jsx'
 import { Picker } from './ui/Picker.jsx'
 import { buildTopics, relatedMemories } from './ui/overview.js'
 import { EmptyConstellation } from './ui/EmptyConstellation.jsx'
-import { GraphGlyph } from './ui/GraphGlyph.jsx'
-import { ListGlyph } from './ui/ListGlyph.jsx'
 import { ChatGlyph } from './ui/ChatGlyph.jsx'
 import { TextGlyph } from './ui/TextGlyph.jsx'
 import { NetworkGlyph } from './ui/NetworkGlyph.jsx'
@@ -160,9 +159,8 @@ export default function App({ appId, token }) {
   // highlighted until they clear it or click empty space.
   const [topicFocus, setTopicFocus] = useState({ id: null, ids: null, nonce: 0 });
   const [sortKey, setSortKey] = useState('access_count');
-  const [legendOpen, setLegendOpen] = useState(() => (
-    typeof window === 'undefined' || window.matchMedia('(min-width: 720px)').matches
-  ));
+  const [legendOpen, setLegendOpen] = useState(false);
+  const legendButton = useRef(null);
   const [settingsOpen, setSettingsOpen] = useState(startLocation.settings !== null);
   const [settingsSection, setSettingsSection] = useState(startLocation.settings || 'schedule');
   const [scheduleStatus, setScheduleStatus] = useState('idle'); // idle | loading | ready | error
@@ -219,6 +217,46 @@ export default function App({ appId, token }) {
     selectDetailTab(order[nextIndex]);
     window.requestAnimationFrame(() => detailTabRefs.current[nextIndex]?.focus());
   };
+  const searchInput = useRef(null);
+  const searchNav = useRef(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const dismissSearch = useCallback(() => {
+    searchNav.current?.close();
+    searchNav.current = null;
+    setSearchOpen(false);
+  }, []);
+  const startSearch = useCallback(async () => {
+    if (searchInput.current) {
+      searchInput.current.focus();
+      searchInput.current.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    if (searchNav.current) return;
+    setLegendOpen(false);
+    const handle = window.mobius.nav.open('memory-search', {
+      onBack: () => { searchNav.current = null; setSearchOpen(false); },
+      onForward: () => { searchNav.current = handle; setSearchOpen(true); },
+    });
+    searchNav.current = handle;
+    const { status } = await handle.outcome;
+    if (searchNav.current !== handle) return;
+    if (status === 'owned') setSearchOpen(true);
+    else searchNav.current = null;
+  }, []);
+  useEffect(() => {
+    if (status !== 'ready' || selected || searchOpen || settingsOpen || detailPresentation === 'direct') return;
+    const onKey = (event) => {
+      if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
+      if (event.target?.matches?.('input, textarea') || event.target?.isContentEditable) return;
+      event.preventDefault();
+      startSearch();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [status, selected, searchOpen, settingsOpen, detailPresentation, startSearch]);
+  useEffect(() => () => searchNav.current?.close(), []);
+  useEffect(() => { if (status !== 'ready') dismissSearch(); }, [status, dismissSearch]);
+
   const panelNavRef = useRef(null);
   const panelRef = useRef(null);
   const panelCloseRef = useRef(null);
@@ -254,13 +292,6 @@ export default function App({ appId, token }) {
   const localWrapRef = useRef(null);
   const [dims, setDims] = useState({ w: 0, h: 0 });
   const [localDims, setLocalDims] = useState({ w: 0, h: 0 });
-
-  useEffect(() => {
-    const media = window.matchMedia('(min-width: 720px)');
-    const followViewport = (event) => setLegendOpen(event.matches);
-    media.addEventListener?.('change', followViewport);
-    return () => media.removeEventListener?.('change', followViewport);
-  }, []);
 
   // Read-through, offline-capable, subscribe-driven store over the SHARED
   // /api/storage/shared/memory/ route (see makeSharedMemoryStore). One per
@@ -439,7 +470,7 @@ export default function App({ appId, token }) {
   }, [graph]);
 
   const colorForNode = useCallback((n) => {
-    if (n.type === 'moc') return cssVar('--accent');
+    if (n.type === 'moc') return mocColors[n.id] || cssVar('--muted');
     const primary = Array.isArray(n.mocs) && n.mocs.length ? n.mocs[0] : null;
     if (primary && mocColors[primary]) return mocColors[primary];
     return cssVar('--muted');
@@ -664,6 +695,7 @@ export default function App({ appId, token }) {
       if (id) {
         // Switch presentation immediately, before graph lookup resolves, so a
         // warm graph cannot become the visible intermediate destination.
+        dismissSearch();
         setDetailPresentation('direct');
         setSettingsOpen(false);
         setIntentError('');
@@ -1157,10 +1189,10 @@ export default function App({ appId, token }) {
     try { panelNavRef.current?.close?.(); } catch {}
   }, []);
 
-  // Switch the Graph/List segmented control, signalling only a real change so
   // Emit only real view changes, not idempotent re-taps.
   const selectView = useCallback((next) => {
     const changed = next !== view;
+    setLegendOpen(false);
     setView(next);
     if (changed) window.mobius.signal('memory_view_toggled', { view: next });
   }, [view]);
@@ -1172,7 +1204,12 @@ export default function App({ appId, token }) {
   const topicColor = useCallback((slug) => mocColors[slug] || cssVar('--muted'), [mocColors]);
 
   const focusTopic = useCallback((topic) => {
-    if (!topic) { setTopicFocus((f) => ({ id: null, ids: null, nonce: f.nonce })); return; }
+    setLegendOpen(false);
+    setHoverId(null);
+    if (!topic) {
+      setTopicFocus((f) => f.id ? { id: null, ids: null, nonce: f.nonce + 1 } : f);
+      return;
+    }
     const ids = new Set([topic.id, ...topic.notes.map((n) => n.id)]);
     setTopicFocus((f) => ({ id: topic.id, ids, nonce: f.nonce + 1 }));
   }, []);
@@ -1182,20 +1219,14 @@ export default function App({ appId, token }) {
     selectView('graph');
   }, [focusTopic, selectView]);
 
-  const counts = useMemo(() => {
-    const c = { note: 0, moc: 0 };
-    if (graph) for (const n of graph.nodes) c[n.type === 'moc' ? 'moc' : 'note']++;
-    return c;
-  }, [graph]);
   const selectedUpdated = relDate(noteState.fm.updated);
   const relatedNotes = useMemo(
     () => relatedMemories(graph, selected?.id, selected?.type === 'moc' ? 12 : 8, (n) => effectiveReadCount(n, usageCounts)),
     [graph, selected, usageCounts],
   );
-  const noteSummary = String(selected?.description || '').trim();
-  const selectedTopic = selected?.type !== 'moc' && Array.isArray(selected?.mocs)
-    ? nodesById.get(selected.mocs[0])
-    : null;
+  const { summary: noteSummary, showBody } = readerSections(
+    selected?.title, selected?.description, noteState.md,
+  );
   const visibleAgentGroups = agentGroups || [];
   const agentSlots = [
     { mode: primaryAgentMode, provider: agentProvider, model: agentModel },
@@ -1226,22 +1257,19 @@ export default function App({ appId, token }) {
   return (
     <div className="mg-root" style={S.root}>
       <style>{CSS}</style>
-      <h1 className="mg-sr-only">Memory</h1>
-
       <header
-        style={S.header}
         className="mg-app-header"
         inert={selected || detailPresentation === 'direct' ? true : undefined}
         aria-hidden={selected || detailPresentation === 'direct' ? 'true' : undefined}
       >
-        <div style={S.brand} className="mg-brand" ref={(el) => el && window.mobius.immersive && window.mobius.immersive.holdToToggle(el)}>
+        <div className="mg-brand" ref={(el) => el && window.mobius.immersive && window.mobius.immersive.holdToToggle(el)}>
           {/* The app's own glossy icon as the brand mark; falls back to the
               accent dot if this install has no custom icon (the route 404s). */}
           <img
             src={`/api/apps/${appId}/icon?size=64`}
             alt=""
-            width={34}
-            height={34}
+            width={28}
+            height={28}
             style={S.brandIcon}
             onError={(e) => {
               e.currentTarget.style.display = 'none'
@@ -1250,75 +1278,27 @@ export default function App({ appId, token }) {
             }}
           />
           <span style={{ ...S.brandDot, display: 'none' }}><span style={S.brandDotCore} /></span>
-          <div style={{ minWidth: 0 }}>
-            <div style={S.subtitle}>
-              {view === 'graph' && status === 'ready'
-                ? `${counts.note + counts.moc} notes · ${graph.edges.length} links`
-                : 'Memory'}
-            </div>
-          </div>
+          <h1>Memory</h1>
         </div>
-
-        <div style={S.headerRight} className="mg-header-right">
-          <button
-            ref={settingsButtonRef}
-            style={{
-              ...S.settingsBtn,
-              ...(settingsOpen ? S.settingsBtnActive : {}),
-            }}
-            className="mg-settings-btn"
-            type="button"
-            onClick={() => setSettingsOpen((v) => !v)}
-            aria-expanded={settingsOpen}
-            aria-label="Memory settings"
-          >
-            <SettingsCog className="mg-settings-icon" aria-hidden="true" />
-            <span className="mg-settings-label">Settings</span>
+        <div className="mg-view-toggle" role="group" aria-label="Memory view">
+          {['graph', 'home', 'list', 'activity'].map((key) => (
+            <button type="button" className="mg-tgl" key={key}
+              aria-pressed={view === key} onClick={() => selectView(key)}>
+              {key[0].toUpperCase() + key.slice(1)}
+            </button>
+          ))}
+        </div>
+        <div className="mg-header-right">
+          {status === 'ready' && (
+            <button type="button" onClick={startSearch} aria-label="Search memories" title="Search memories (/)">
+              <Search aria-hidden="true" />
+            </button>
+          )}
+          <button ref={settingsButtonRef} className="mg-settings-btn" type="button"
+            onClick={() => { setLegendOpen(false); setSettingsOpen((v) => !v); }}
+            aria-expanded={settingsOpen} aria-label="Memory settings" title="Memory settings">
+            <SettingsCog aria-hidden="true" />
           </button>
-          <div style={S.toggle} className="mg-view-toggle" role="group" aria-label="Memory view">
-            <button
-              type="button"
-              className="mg-tgl"
-              style={{ ...S.toggleBtn, ...(view === 'graph' ? S.toggleActive : {}) }}
-              onClick={() => selectView('graph')}
-              aria-pressed={view === 'graph'}
-              aria-label="Graph view"
-            >
-              <GraphGlyph /> <span className="mg-tgl-label">Graph</span>
-            </button>
-            <button
-              type="button"
-              className="mg-tgl"
-              style={{ ...S.toggleBtn, ...(view === 'home' ? S.toggleActive : {}) }}
-              onClick={() => selectView('home')}
-              aria-pressed={view === 'home'}
-              aria-label="Home"
-            >
-              <Home width={14} height={14} aria-hidden="true" style={{ marginRight: 5 }} />
-              <span className="mg-tgl-label">Home</span>
-            </button>
-            <button
-              type="button"
-              className="mg-tgl"
-              style={{ ...S.toggleBtn, ...(view === 'list' ? S.toggleActive : {}) }}
-              onClick={() => selectView('list')}
-              aria-pressed={view === 'list'}
-              aria-label="List view"
-            >
-              <ListGlyph /> <span className="mg-tgl-label">List</span>
-            </button>
-            <button
-              type="button"
-              className="mg-tgl"
-              style={{ ...S.toggleBtn, ...(view === 'activity' ? S.toggleActive : {}) }}
-              onClick={() => selectView('activity')}
-              aria-pressed={view === 'activity'}
-              aria-label="Activity"
-            >
-              <Pulse width={13} height={13} aria-hidden="true" style={{ marginRight: 5 }} />
-              <span className="mg-tgl-label">Activity</span>
-            </button>
-          </div>
         </div>
       </header>
 
@@ -1399,46 +1379,42 @@ export default function App({ appId, token }) {
                       </div>
                     ) : (
                       <div className="mg-schedule-card">
-                        <div className="mg-schedule-orb" aria-hidden="true"><span /></div>
-                        <div className="mg-schedule-copy">
-                          <label id="mg-run-time-label">Daily run time</label>
-                          <span>
-                            {scheduleTzSupported
-                              ? 'In the time zone picked here.'
-                              : 'Uses the server clock.'}
-                          </span>
-                          {scheduleCustom && (
-                            <small>
-                              Current custom schedule: {scheduleCron} ({serverTzName})
-                            </small>
-                          )}
-                        </div>
-                        <Time24Field
-                          value={scheduleTime}
-                          onChange={(value) => {
-                            setScheduleTime(value);
-                            setScheduleCustom(false);
-                            setScheduleMessage('');
-                          }}
-                        />
-                        {scheduleTzSupported && (
-                          <Picker
-                            className="mg-tz-picker"
-                            label="Time zone"
-                            searchable
-                            value={scheduleTz}
-                            options={[
-                              { value: 'server', label: `Server — ${serverTzName}` },
-                              ...scheduleZones.zones.map((zone) => ({
-                                value: zone,
-                                label: `${zone}${zone === scheduleZones.device ? ' (this device)' : ''}`,
-                              })),
-                            ]}
-                            onChange={(next) => {
-                              setScheduleTz(next);
+                        <div className="mg-schedule-field">
+                          <span id="mg-run-time-label">Run time</span>
+                          <Time24Field
+                            value={scheduleTime}
+                            onChange={(value) => {
+                              setScheduleTime(value);
+                              setScheduleCustom(false);
                               setScheduleMessage('');
                             }}
                           />
+                        </div>
+                        {scheduleTzSupported && (
+                          <div className="mg-schedule-field">
+                            <span>Time zone</span>
+                            <Picker
+                              className="mg-tz-picker"
+                              label="Time zone"
+                              searchable
+                              value={scheduleTz}
+                              options={[
+                                { value: 'server', label: `Server — ${serverTzName}` },
+                                ...scheduleZones.zones.map((zone) => ({
+                                  value: zone,
+                                  label: `${zone}${zone === scheduleZones.device ? ' (this device)' : ''}`,
+                                })),
+                              ]}
+                              onChange={(next) => {
+                                setScheduleTz(next);
+                                setScheduleMessage('');
+                              }}
+                            />
+                          </div>
+                        )}
+                        {!scheduleTzSupported && <p className="mg-schedule-footnote">Uses the server clock.</p>}
+                        {scheduleCustom && (
+                          <p className="mg-schedule-footnote">Current custom schedule: {scheduleCron} ({serverTzName})</p>
                         )}
                       </div>
                     )}
@@ -1586,13 +1562,14 @@ export default function App({ appId, token }) {
                 height={dims.h}
                 mode="global"
                 selectedId={selected?.id}
-                hoverId={hoverId}
+                hoverId={searchOpen && selected ? selected.id : hoverId}
                 colorForNode={colorForNode}
                 radiusForNode={radiusForNode}
-                onNodeClick={(n) => openPanel(n, { resetLocalDepth: true })}
+                onNodeClick={(n) => { setLegendOpen(false); openPanel(n, { resetLocalDepth: true }); }}
                 onNodeHover={(n) => setHoverId(n ? n.id : null)}
                 onBackgroundClick={() => { closePanel(); focusTopic(null); }}
-                focusIds={topicFocus.ids}
+                revealId={searchOpen ? selected?.id : null}
+                focusIds={searchOpen && selected ? null : topicFocus.ids}
                 focusNonce={topicFocus.nonce}
               />
             ) : (
@@ -1608,25 +1585,32 @@ export default function App({ appId, token }) {
               aria-hidden={graphTouched ? 'true' : undefined}
             >
               <span className="mg-hint-pointer">Drag to pan · scroll to zoom · drag a note to move it</span>
-              <span className="mg-hint-touch">Drag · pinch, double-tap or buttons to zoom · tap a note</span>
+              <span className="mg-hint-touch">Drag to pan · pinch to zoom · tap a note</span>
             </div>
 
+            <div className="mg-graph-counts">
+              {graph.nodes.length.toLocaleString()} nodes · {graph.edges.length.toLocaleString()} links
+            </div>
             {topics.length > 0 && (
-              <div style={S.legend} className={`mg-legend${legendOpen ? ' is-open' : ''}`}>
+              <div className={`mg-legend${legendOpen ? ' is-open' : ''}`}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') { setLegendOpen(false); setHoverId(null); legendButton.current?.focus(); }
+                }}>
                 <button
                   type="button"
+                  ref={legendButton}
                   className="mg-legend-toggle"
                   onClick={() => setLegendOpen((open) => !open)}
                   aria-expanded={legendOpen}
                   aria-controls="mg-legend-body"
                 >
+                  <Compass aria-hidden="true" />
                   <span>{topicFocus.id ? (nodesById.get(topicFocus.id)?.title || 'Topic') : 'Topics'}</span>
-                  <span className="mg-legend-count">{topics.length}</span>
-                  <ChevronDown className="mg-legend-chevron" aria-hidden="true" />
+                  {legendOpen && <span className="mg-legend-count">{topics.length}</span>}
                 </button>
                 <div id="mg-legend-body" className="mg-legend-body mg-scroll">
                   {topicFocus.id && (
-                    <button type="button" style={S.legendRow} className="mg-legend-row mg-legend-clear" onClick={() => focusTopic(null)}>
+                    <button type="button" style={S.legendRow} className="mg-legend-row mg-legend-clear" onClick={() => { focusTopic(null); legendButton.current?.focus(); }}>
                       <X aria-hidden="true" />
                       <span style={S.legendLabel}>Show all topics</span>
                     </button>
@@ -1640,7 +1624,7 @@ export default function App({ appId, token }) {
                       aria-pressed={topicFocus.id === topic.id}
                       onMouseEnter={() => setHoverId(topic.id)}
                       onMouseLeave={() => setHoverId(null)}
-                      onClick={() => focusTopic(topicFocus.id === topic.id ? null : topic)}
+                      onClick={() => { focusTopic(topicFocus.id === topic.id ? null : topic); legendButton.current?.focus(); }}
                     >
                       <span style={{ ...S.legendSwatch, background: topicColor(topic.id) }} />
                       <span style={S.legendLabel}>{topic.title}</span>
@@ -1655,21 +1639,23 @@ export default function App({ appId, token }) {
 
         {status === 'ready' && view === 'home' && (
           <HomeView
+            inputRef={searchInput}
+            topics={topics}
+            onViewAll={() => { setSortKey('updated'); selectView('list'); }}
             store={store}
             graph={graph}
-            topics={topics}
             usageCounts={usageCounts}
             colorForNode={colorForNode}
             topicColor={topicColor}
             onOpenNode={openPanel}
             onShowTopic={showTopicOnGraph}
             onOpenActivity={() => selectView('activity')}
-            searchShortcut={!selected && !settingsOpen}
           />
         )}
 
         {status === 'ready' && view === 'list' && (
           <MemoryList
+            inputRef={searchInput}
             nodes={graph.nodes}
             usageCounts={usageCounts}
             sortKey={sortKey}
@@ -1712,6 +1698,11 @@ export default function App({ appId, token }) {
         </section>
       )}
 
+      {searchOpen && status === 'ready' && (
+        <SearchDrawer covered={Boolean(selected)} onDismiss={dismissSearch} graph={graph}
+          usageCounts={usageCounts} colorForNode={colorForNode} onOpenNode={openPanel} />
+      )}
+
       {/* ----------------------------------------------------- note panel --- */}
       {selected && !pendingIntentId && !intentError && (
         <>
@@ -1726,41 +1717,14 @@ export default function App({ appId, token }) {
             aria-modal={detailPresentation === 'direct' ? undefined : 'true'}
             aria-labelledby="mg-panel-title"
           >
-            <div style={{ ...S.panelAccent, background: colorForNode(selected) }} />
-            <div style={S.panelHead} className="mg-panel-head">
-              <div style={S.panelHeadMain}>
-                <button
-                  type="button"
-                  style={S.nodeBackBtn}
-                  className="mg-node-back"
-                  onClick={goBackToPreviousNode}
-                  disabled={!previousNodeVisit.node}
-                  aria-label={previousNodeVisit.node
-                    ? `Back to ${previousNodeVisit.node.title || previousNodeVisit.node.id}`
-                    : 'No previously visited node'}
-                  title={previousNodeVisit.node
-                    ? `Back to ${previousNodeVisit.node.title || previousNodeVisit.node.id}`
-                    : 'No previously visited node'}
-                >
-                  <ArrowLeft aria-hidden="true" />
+            <div className="mg-reader-tools">
+              {(previousNodeVisit.node || searchOpen) && (
+                <button type="button" className="mg-node-back"
+                  onClick={previousNodeVisit.node ? goBackToPreviousNode : closePanel}
+                  aria-label={previousNodeVisit.node ? `Back to ${previousNodeVisit.node.title || previousNodeVisit.node.id}` : 'Back to search'}>
+                  <ArrowLeft aria-hidden="true" /> {previousNodeVisit.node ? 'Back' : 'Search'}
                 </button>
-                <div style={{ minWidth: 0 }}>
-                  <div style={S.panelTitle} id="mg-panel-title">{selected.title || selected.id}</div>
-                  <div style={S.panelMetaLine}>
-                    {selected.type === 'moc' ? <span>Topic</span> : selectedTopic ? (
-                      <button type="button" className="mg-topic-chip" onClick={() => openPanel(selectedTopic)}>
-                        <i style={{ background: topicColor(selectedTopic.id) }} aria-hidden="true" />
-                        {selectedTopic.title || selectedTopic.id}
-                      </button>
-                    ) : <span>Not filed</span>}
-                    <span>{effectiveReadCount(selected, usageCounts)} reads</span>
-                    {noteState.status === 'ready' && (
-                      <span>{Array.from(noteState.md).length.toLocaleString()} characters</span>
-                    )}
-                    {selectedUpdated && <span>{selectedUpdated}</span>}
-                  </div>
-                </div>
-              </div>
+              )}
               <div style={S.panelHeadActions}>
                 <div style={S.tabToggle} role="tablist" aria-label="Note or local graph">
                   <button
@@ -1768,7 +1732,6 @@ export default function App({ appId, token }) {
                     type="button"
                     ref={(node) => { detailTabRefs.current[0] = node; }}
                     className="mg-tab"
-                    style={{ ...S.tabBtn, ...(detailTab === 'text' ? S.tabBtnActive : {}) }}
                     onClick={() => selectDetailTab('text')}
                     onKeyDown={(event) => onDetailTabKeyDown(event, 0)}
                     role="tab"
@@ -1785,7 +1748,6 @@ export default function App({ appId, token }) {
                     type="button"
                     ref={(node) => { detailTabRefs.current[1] = node; }}
                     className="mg-tab"
-                    style={{ ...S.tabBtn, ...(detailTab === 'graph' ? S.tabBtnActive : {}) }}
                     onClick={() => selectDetailTab('graph')}
                     onKeyDown={(event) => onDetailTabKeyDown(event, 1)}
                     role="tab"
@@ -1801,19 +1763,16 @@ export default function App({ appId, token }) {
                 <button
                   ref={panelCloseRef}
                   type="button"
-                  style={S.closeBtn}
                   className="mg-close"
                   onClick={closePanel}
                   aria-label={detailPresentation === 'direct' ? 'Back to Memory' : 'Close'}
                   title={detailPresentation === 'direct' ? 'Back to Memory' : 'Close'}
-                >×</button>
+                ><X width={20} height={20} aria-hidden="true" /></button>
               </div>
             </div>
 
-            {Array.isArray(selected.tags) && selected.tags.length > 0 && (
-              <div style={S.tagRow} className="mg-tag-row">
-                {selected.tags.map((t) => <span key={t} style={S.tag}>#{t}</span>)}
-              </div>
+            {detailTab === 'graph' && (
+              <div id="mg-panel-title" className="mg-local-title">{selected.title || selected.id}</div>
             )}
 
             {/* Only the active pane mounts, so the local graph does no hidden
@@ -1847,7 +1806,30 @@ export default function App({ appId, token }) {
               style={S.detailBody}
             >
               {detailTab === 'text' ? (
-                <div style={S.panelBody} className="mg-md mg-scroll" onClick={onNoteClick}>
+                <div key={selected.id} style={S.panelBody} className="mg-md mg-scroll" onClick={onNoteClick}>
+                  <div className="mg-reader-title">
+                    <div style={S.panelMetaLine}>
+                      {selected.type === 'moc' ? <span>Topic</span> : (() => {
+                        const hub = Array.isArray(selected.mocs) ? nodesById.get(selected.mocs[0]) : null;
+                        return hub ? (
+                          <button type="button" className="mg-topic-chip" onClick={() => openPanel(hub)}>
+                            <i style={{ background: topicColor(hub.id) }} aria-hidden="true" />
+                            {hub.title || hub.id}
+                          </button>
+                        ) : <span>Not filed</span>;
+                      })()}
+                      <span>{effectiveReadCount(selected, usageCounts)} reads</span>
+                      {selectedUpdated && <span>{selectedUpdated}</span>}
+                    </div>
+                    <h2 id="mg-panel-title">{selected.title || selected.id}</h2>
+                  </div>
+
+                  {Array.isArray(selected.tags) && selected.tags.length > 0 && (
+                    <div style={S.tagRow} className="mg-tag-row">
+                      {selected.tags.map((t) => <span key={t} style={S.tag}>#{t}</span>)}
+                    </div>
+                  )}
+
                   {noteState.status === 'loading' && (
                     <div style={S.notePlaceholder}>
                       <div className="mg-skel" style={{ width: '70%' }} />
@@ -1870,29 +1852,23 @@ export default function App({ appId, token }) {
                         <section
                           className="mg-note-summary"
                           aria-labelledby="mg-note-summary-heading"
-                          style={{ '--topic': selected.type === 'moc' ? topicColor(selected.id) : colorForNode(selected) }}
                         >
                           <h2 id="mg-note-summary-heading">In short</h2>
                           <p>{noteSummary}</p>
                         </section>
                       )}
-                      {noteHtml != null
+                      {showBody && (noteHtml != null
                         ? <div dangerouslySetInnerHTML={{ __html: noteHtml }} />
-                        : <pre style={S.pre}>{noteState.md}</pre>}
+                        : <pre style={S.pre}>{noteState.md}</pre>)}
                       {relatedNotes.length > 0 && (
                         <section className="mg-related" aria-labelledby="mg-related-title">
                           <h3 id="mg-related-title">{selected.type === 'moc' ? 'In this topic' : 'Linked memories'}</h3>
                           {relatedNotes.map((node) => (
-                            <button type="button" key={node.id} className="mg-home-row" onClick={() => openPanel(node)}>
-                              <span className="mg-home-dot" style={{ background: colorForNode(node) }} aria-hidden="true" />
-                              <span className="mg-home-row-main">
-                                <span className="mg-home-row-title">{node.title || node.id}</span>
-                                {node.description ? <span className="mg-home-row-sub">{node.description}</span> : null}
-                              </span>
-                            </button>
+                            <NoteRow key={node.id} node={node} color={colorForNode(node)} onOpen={openPanel} />
                           ))}
                         </section>
                       )}
+                      <div className="mg-reader-length">{Array.from(noteState.md).length.toLocaleString()} characters</div>
                       <SupportingChats
                         refs={selected?.source_refs}
                         onOpenChat={openSupportingChat}

@@ -21,15 +21,8 @@ export const S = {
     fontFamily: 'var(--font)', display: 'flex', flexDirection: 'column', position: 'relative',
     WebkitTapHighlightColor: 'transparent',
   },
-  header: {
-    display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-    padding: 'max(11px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 11px max(14px, env(safe-area-inset-left))',
-    borderBottom: '1px solid var(--border)',
-    background: 'var(--surface)', flexShrink: 0, gap: 12, position: 'relative', zIndex: 5,
-  },
-  brand: { display: 'flex', alignItems: 'center', gap: 11, minWidth: 0, flex: '1 1 auto' },
   brandDot: {
-    width: 34, height: 34, borderRadius: 8, flexShrink: 0,
+    width: 28, height: 28, borderRadius: 7, flexShrink: 0,
     display: 'flex', alignItems: 'center', justifyContent: 'center',
     background: 'color-mix(in srgb, var(--accent) 16%, transparent)',
     boxShadow: 'none',
@@ -39,23 +32,8 @@ export const S = {
     boxShadow: 'none',
   },
   brandIcon: {
-    width: 34, height: 34, borderRadius: 8, flexShrink: 0, display: 'block',
+    width: 28, height: 28, borderRadius: 7, flexShrink: 0, display: 'block',
     objectFit: 'cover',
-  },
-  subtitle: {
-    fontSize: 11.5, color: 'var(--muted)', marginTop: 2, whiteSpace: 'nowrap',
-    overflow: 'hidden', textOverflow: 'ellipsis', fontVariantNumeric: 'tabular-nums',
-  },
-  headerRight: { display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 },
-  settingsBtn: {
-    minHeight: 44, border: '1px solid var(--border)', borderRadius: 8,
-    background: 'var(--surface-2)', color: 'var(--muted)', cursor: 'pointer',
-    fontFamily: 'var(--font)', fontSize: 12.5, fontWeight: 650,
-    padding: '0 11px', transition: 'color 0.15s, background 0.15s',
-  },
-  settingsBtnActive: {
-    background: 'var(--bg)', color: 'var(--text)',
-    boxShadow: '0 1px 3px rgba(0,0,0,0.16)',
   },
   settingsPanel: {
     display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap',
@@ -111,20 +89,6 @@ export const S = {
     fontSize: 11.5, color: 'var(--green)', fontWeight: 700,
   },
 
-  toggle: {
-    display: 'flex', height: 44, background: 'var(--surface-2)', borderRadius: 9,
-    boxShadow: 'inset 0 0 0 1px var(--border)', gap: 2,
-  },
-  toggleBtn: {
-    display: 'flex', alignItems: 'center', border: 'none', background: 'transparent',
-    color: 'var(--muted)', fontSize: 12.5, fontWeight: 600, padding: '5px 11px',
-    minHeight: 44, borderRadius: 6, cursor: 'pointer', fontFamily: 'var(--font)', transition: 'color 0.15s, background 0.15s',
-  },
-  toggleActive: {
-    background: 'var(--bg)', color: 'var(--text)',
-    boxShadow: '0 1px 3px rgba(0,0,0,0.18)',
-  },
-
   main: { flex: 1, position: 'relative', overflow: 'hidden', minHeight: 0 },
 
   center: {
@@ -160,16 +124,9 @@ export const S = {
   },
   graphHint: {
     position: 'absolute', top: 12, left: '50%', transform: 'translateX(-50%)',
-    fontSize: 11, color: 'var(--muted)', background: 'var(--surface)',
-    border: '1px solid var(--border)', borderRadius: 999, padding: '4px 12px',
+    fontSize: 11, color: 'var(--muted)', background: 'var(--bg)', padding: '3px 6px',
     pointerEvents: 'none', opacity: 0.92, whiteSpace: 'nowrap', maxWidth: '92%',
     overflow: 'hidden', textOverflow: 'ellipsis',
-  },
-  legend: {
-    position: 'absolute', left: 12, bottom: 12, background: 'var(--surface)',
-    border: '1px solid var(--border)', borderRadius: 12, padding: 0,
-    width: 230, maxWidth: 'calc(100% - 24px)', maxHeight: '62%', overflow: 'hidden',
-    boxShadow: '0 8px 28px rgba(0,0,0,0.3)', backdropFilter: 'blur(4px)',
   },
   legendRow: {
     display: 'flex', alignItems: 'center', gap: 9, padding: '8px 4px', minHeight: 44, width: '100%',
@@ -177,51 +134,29 @@ export const S = {
     textAlign: 'left', fontFamily: 'var(--font)', color: 'var(--text)',
   },
   legendSwatch: {
-    width: 11, height: 11, borderRadius: '50%', flexShrink: 0,
-    boxShadow: '0 0 0 3px var(--surface-2)',
+    width: 8, height: 8, borderRadius: '50%', flexShrink: 0,
   },
   legendLabel: {
-    fontSize: 12, color: 'var(--text)', whiteSpace: 'nowrap',
-    overflow: 'hidden', textOverflow: 'ellipsis',
+    fontSize: 14, color: 'var(--text)', overflowWrap: 'anywhere',
   },
 
-  scrim: { position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.5)', zIndex: 20 },
+  scrim: { position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.28)', zIndex: 20 },
   panel: {
     position: 'absolute', zIndex: 21, background: 'var(--surface)',
     borderLeft: '1px solid var(--border)', display: 'flex', flexDirection: 'column',
     boxShadow: '-12px 0 40px rgba(0,0,0,0.35)', overflow: 'hidden',
   },
-  panelAccent: { position: 'absolute', top: 0, left: 0, right: 0, height: 3, zIndex: 1 },
-  panelHead: {
-    display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between',
-    padding: '15px 16px 10px', gap: 10,
-  },
-  panelHeadMain: { display: 'flex', gap: 11, minWidth: 0, alignItems: 'flex-start' },
   panelHeadActions: {
     display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0,
   },
-  panelTitle: { fontSize: 18, fontWeight: 700, lineHeight: 1.18, letterSpacing: 0 },
-  nodeBackBtn: {
-    width: 44, height: 44, border: 'none', borderRadius: 8,
-    background: 'var(--surface-2)', color: 'var(--text)', cursor: 'pointer',
-    flexShrink: 0, display: 'grid', placeItems: 'center', padding: 0,
-    transition: 'background 0.15s, color 0.15s, opacity 0.15s',
-  },
   panelMetaLine: {
     display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
-    marginTop: 5, color: 'var(--muted)', fontSize: 11.5,
+    marginTop: 0, color: 'var(--muted)', fontSize: 12,
     fontVariantNumeric: 'tabular-nums',
   },
-  closeBtn: {
-    border: 'none', background: 'var(--surface-2)', color: 'var(--muted)',
-    width: 44, height: 44, borderRadius: 8, fontSize: 20, lineHeight: 1, cursor: 'pointer',
-    flexShrink: 0, fontFamily: 'var(--font)', display: 'flex', alignItems: 'center',
-    justifyContent: 'center', transition: 'background 0.15s, color 0.15s',
-  },
-
-  tagRow: { display: 'flex', flexWrap: 'wrap', gap: 6, padding: '0 16px 8px' },
+  tagRow: { display: 'flex', flexWrap: 'wrap', gap: 6, padding: '0 0 8px' },
   tag: {
-    fontSize: 11.5, color: 'var(--accent)', background: 'var(--accent-dim)',
+    fontSize: 12, color: 'var(--text)', background: 'var(--surface-2)',
     borderRadius: 999, padding: '2px 9px', fontWeight: 500,
   },
   // The view toggle lives in the note header. This row only mounts for the
@@ -247,19 +182,7 @@ export const S = {
   depthBtnActive: {
     background: 'var(--bg)', color: 'var(--text)', boxShadow: '0 1px 3px rgba(0,0,0,0.16)',
   },
-  tabToggle: {
-    display: 'flex', gap: 2, height: 44, borderRadius: 8,
-    background: 'var(--surface-2)', boxShadow: 'inset 0 0 0 1px var(--border)', flexShrink: 0,
-  },
-  tabBtn: {
-    display: 'flex', alignItems: 'center', justifyContent: 'center',
-    width: 44, height: 44, border: 'none', borderRadius: 6, background: 'transparent',
-    color: 'var(--muted)', cursor: 'pointer', fontFamily: 'var(--font)',
-    transition: 'color 0.15s, background 0.15s',
-  },
-  tabBtnActive: {
-    background: 'var(--bg)', color: 'var(--text)', boxShadow: '0 1px 3px rgba(0,0,0,0.16)',
-  },
+  tabToggle: { display: 'flex', flexShrink: 0 },
   // The active tab's pane fills all remaining panel height. The local graph
   // mounts absolutely-positioned inside it so SVG gets the full box.
   detailBody: { flex: 1, minHeight: 0, position: 'relative', display: 'flex', flexDirection: 'column' },
@@ -269,7 +192,7 @@ export const S = {
     color: 'var(--muted)', fontSize: 13, padding: 18, textAlign: 'center',
   },
   panelBody: {
-    flex: 1, overflowY: 'auto', padding: '10px 16px 20px', fontSize: 14, lineHeight: 1.62,
+    flex: 1, overflowY: 'auto', padding: '4px 24px 24px', fontSize: 15, lineHeight: 1.65,
     minHeight: 0,
   },
   notePlaceholder: { display: 'flex', flexDirection: 'column', gap: 11, paddingTop: 4 },

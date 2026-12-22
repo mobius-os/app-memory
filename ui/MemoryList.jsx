@@ -32,6 +32,7 @@ const SORTS = [
 // about them, and optionally group under their topics.
 export function MemoryList({
   nodes,
+  inputRef,
   usageCounts,
   sortKey,
   onSort,
@@ -94,6 +95,8 @@ export function MemoryList({
           <label className="mg-search mg-search--compact">
             <Search className="mg-search-icon" aria-hidden="true" />
             <input
+              ref={inputRef}
+              enterKeyHint="search"
               type="search"
               inputMode="search"
               autoComplete="off"
@@ -102,7 +105,10 @@ export function MemoryList({
               aria-label="Filter memories"
               value={filter}
               onChange={(event) => setFilter(event.target.value)}
-              onKeyDown={(event) => { if (event.key === 'Escape') setFilter(''); }}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') setFilter('');
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing && filter.trim() && rows[0]) onOpenNode(rows[0]);
+              }}
             />
             {filter ? (
               <button type="button" className="mg-search-clear" onClick={() => setFilter('')} aria-label="Clear filter">
@@ -110,12 +116,13 @@ export function MemoryList({
               </button>
             ) : null}
           </label>
-          <div className="mg-seg" role="group" aria-label="Sort memories">
+          <div className="mg-seg" role="radiogroup" aria-label="Sort memories">
             {SORTS.map((s) => (
               <button
                 key={s.key}
                 type="button"
-                aria-pressed={active.key === s.key}
+                role="radio"
+                aria-checked={active.key === s.key}
                 className={`mg-seg-btn${active.key === s.key ? ' is-on' : ''}`}
                 onClick={() => onSort(s.key)}
                 disabled={Boolean(filter.trim())}

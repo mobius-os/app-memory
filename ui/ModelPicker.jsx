@@ -128,6 +128,11 @@ export function ModelPicker({
           )}
         </span>
       </button>
+      {!useSettingsDefault && onSettingsDefault && (
+        <button type="button" className="mobius-model-default" onClick={onSettingsDefault}>
+          Use default from settings
+        </button>
+      )}
       {open && createPortal(
         <div
           className="mobius-model-sheet__backdrop"

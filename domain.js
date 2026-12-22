@@ -8,6 +8,18 @@ export function hashStr(s) {
   return Math.abs(h);
 }
 
+// A short capture may have the same sentence in all three fields. Compare
+// complete plain values only: never strip markup, links or partial matches.
+export function readerSections(title, description, markdown) {
+  const name = String(title || '').trim();
+  const body = String(markdown || '').trim();
+  const summary = String(description || '').trim();
+  return {
+    summary: summary !== name && summary !== body ? summary : '',
+    showBody: body !== name || /[`*_[<>]/.test(body),
+  };
+}
+
 // Strip a leading YAML frontmatter block (between the first two '---' lines).
 export function stripFrontmatter(md) {
   if (!md) return '';

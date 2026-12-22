@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { bundleModule } from './test-deps.mjs'
 import { canReorderAgentSlots, reorderAgentSlots } from '../ui/backgroundAgentOrder.js'
 import { createSimulation, graphSignature } from '../graph/simulation.mjs'
+import { readerSections } from '../domain.js'
 
 mkdirSync(new URL('./.build/', import.meta.url), { recursive: true })
 
@@ -1394,6 +1395,13 @@ test('store subscribe paints cached value first when offline, before any network
   assert.ok(seen.length >= 1, 'cached value painted even though network is down')
   assert.match(seen[0], /seed/)
   unsub()
+})
+
+test('reader suppresses only complete duplicate text and keeps linked content', () => {
+  assert.deepEqual(readerSections('Coffee', 'Coffee', 'Coffee\n'), { summary: '', showBody: false })
+  assert.deepEqual(readerSections('Coffee', 'Dark roast', 'Dark roast'), { summary: '', showBody: true })
+  assert.deepEqual(readerSections('Coffee', 'Dark roast', 'Dark roast on weekdays'), { summary: 'Dark roast', showBody: true })
+  assert.equal(readerSections('[[Coffee]]', '', '[[Coffee]]').showBody, true)
 })
 
 test('every ui and graph module ships in source_files', () => {
