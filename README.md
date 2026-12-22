@@ -87,6 +87,19 @@ zero tokens. Positive cases alone do not measure false positives on unrelated
 requests. The source tests use synthetic examples; do not commit a private
 replay set, note text, or run receipts.
 
+Set `MEMORY_BENCHMARK_DIR` to keep the replay set and runs out of the live
+state. The nightly writer rewrites the description and cue of a note a lookup
+missed, so on today's graph most past shortlist misses no longer reproduce;
+`run 4 live recorded` replays each lookup at the commit it read. Every case
+has a stable `dev`/`test` half (tune on one, report the other), and the
+summary scores the notes the audit confirmed live recall lost
+(`previously_missed_found`) apart from those it already returned, plus
+provider-reported list-price cost. `synthetic [shortlist|live]` replays
+invented English and Bosnian notes and lookups
+(`tests/fixtures/multilingual-recall.json`) in a throwaway graph and reports
+same-language and cross-language lookups separately. On it the word-search
+shortlist finds 0.71 of same-language and 0.04 of cross-language targets.
+
 ## License
 
 MIT

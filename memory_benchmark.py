@@ -14,13 +14,18 @@ change to search, organisation, admission, or consolidation.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import statistics
+import subprocess
 import sys
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 
 from memory_index import shortlist
 from memory_search import (
@@ -28,7 +33,8 @@ from memory_search import (
 )
 from memory_store import STATE, latest_audit_rows, load_recall_guidance, read_jsonl, ready_pointer, read_revision_file
 
-BENCHMARK = STATE / "benchmark"
+BENCHMARK = Path(os.environ.get("MEMORY_BENCHMARK_DIR") or STATE / "benchmark")
+SYNTHETIC_SET = Path(__file__).with_name("tests") / "fixtures" / "multilingual-recall.json"
 REPLAY_SET = BENCHMARK / "replay-set.json"
 RUNS = BENCHMARK / "runs"
 DEFAULT_SIZE = 50
@@ -83,6 +89,11 @@ def _current_note_paths(commit: str) -> set[str]:
   return {node["path"] for node in graph.get("nodes", []) if node.get("path")}
 
 
+def split_of(read_id: str) -> str:
+  """A stable half of the cases: tune on `dev`, report on `test`."""
+  return "test" if hashlib.sha256(read_id.encode()).digest()[-1] & 1 else "dev"
+
+
 def freeze(size: int = DEFAULT_SIZE) -> dict:
   """Freeze the most recent audited lookups whose expected notes still exist.
 
@@ -90,8 +101,8 @@ def freeze(size: int = DEFAULT_SIZE) -> dict:
   plus what the audit says it missed. Lookups whose hindsight found nothing
   worth recalling carry no expectation to score and are left out.
   """
-  questions = {
-    row["read_id"]: row["question"] for path in sorted((STATE / "read-log").glob("*.jsonl"))
+  reads = {
+    row["read_id"]: row for path in sorted((STATE / "read-log").glob("*.jsonl"))
     for row in read_jsonl(path)
     if isinstance(row.get("read_id"), str) and isinstance(row.get("question"), str)
   }
@@ -99,7 +110,7 @@ def freeze(size: int = DEFAULT_SIZE) -> dict:
   cases: dict[str, dict] = {}
   for audit in latest_audit_rows(STATE):
     read_id = audit.get("read_id")
-    if audit.get("outcome") not in {"ok", "miss"} or read_id not in questions:
+    if audit.get("outcome") not in {"ok", "miss"} or read_id not in reads:
       continue
     # Only a judged verdict is an expectation; unreviewed replay readings are
     # the reference reader's opinion, not ground truth.
@@ -112,12 +123,16 @@ def freeze(size: int = DEFAULT_SIZE) -> dict:
     # A case whose expectation was mostly merged away no longer tests routing.
     if not surviving or len(surviving) * 2 < len(expected):
       continue
+    commit = reads[read_id].get("commit")
     cases[read_id] = {
       "read_id": read_id,
       "audited_at": audit.get("at"),
       "outcome": audit.get("outcome"),
-      "question": questions[read_id],
+      "question": reads[read_id]["question"],
       "expected": sorted(surviving),
+      "missed": sorted(_paths(audit.get("missed_nodes")) & surviving),
+      "commit": commit if isinstance(commit, str) else None,
+      "split": split_of(read_id),
     }
   chosen = sorted(cases.values(), key=lambda case: case["audited_at"] or "")[-size:]
   replay = {
@@ -149,6 +164,17 @@ def _usage(result: ReplayRead) -> tuple[int | None, int, list[str]]:
   return total, len(attempts), providers
 
 
+def _cost(result: ReplayRead) -> float | None:
+  """Provider-reported list-price cost, or None when any call lacks one."""
+  costs = [
+    (attempt.get("usage_receipt") or {}).get("cost_usd")
+    for attempt in result.attempts if not attempt.get("skipped")
+  ]
+  if any(not isinstance(cost, (int, float)) for cost in costs):
+    return None
+  return round(sum(costs), 6)
+
+
 def _replay(case: dict, existing: set[str], read) -> dict:
   started = time.monotonic()
   result = read(case["question"])
@@ -157,6 +183,7 @@ def _replay(case: dict, existing: set[str], read) -> dict:
   expected = set(case["expected"]) & existing
   selected = set(result.files)
   found = selected & expected
+  missed_before = set(case.get("missed") or ()) & existing
   tokens, calls, providers = _usage(result)
   return {
     "read_id": case["read_id"],
@@ -167,7 +194,11 @@ def _replay(case: dict, existing: set[str], read) -> dict:
     "missed": sorted(expected - selected),
     "extra": sorted(selected - expected),
     "recall": len(found) / len(expected) if expected and result.status != RESULT_FAILED else None,
+    "split": case.get("split") or split_of(case["read_id"]),
+    "missed_before": len(missed_before),
+    "missed_before_found": len(missed_before & selected),
     "tokens": tokens,
+    "cost_usd": _cost(result),
     "model_calls": calls,
     "providers": providers,
     "seconds": seconds,
@@ -175,6 +206,15 @@ def _replay(case: dict, existing: set[str], read) -> dict:
 
 
 def _summary(results: list[dict]) -> dict:
+  summary = _scores(results)
+  for split in ("dev", "test"):
+    part = [r for r in results if r.get("split") == split]
+    if part and len(part) < len(results):
+      summary[split] = _scores(part)
+  return summary
+
+
+def _scores(results: list[dict]) -> dict:
   scored = [r for r in results if r["recall"] is not None]
   completed = [r for r in results if r["status"] != RESULT_FAILED]
   measured = [r["tokens"] for r in results if r["tokens"] is not None]
@@ -185,6 +225,14 @@ def _summary(results: list[dict]) -> dict:
       round(statistics.mean(r["recall"] for r in scored), 3) if scored else None
     ),
     "full_hits": sum(1 for r in scored if r["found"] == r["expected"]),
+    # Notes the audit confirmed live recall lost, found now (pooled).
+    "previously_missed_found": (
+      f"{sum(r.get('missed_before_found', 0) for r in scored)}"
+      f"/{sum(r.get('missed_before', 0) for r in scored)}"
+    ),
+    "mean_selected": (
+      round(statistics.mean(r["selected"] for r in completed), 1) if completed else None
+    ),
     "noise": round(
       sum(len(r["extra"]) for r in completed) / selected, 3,
     ) if selected else (0.0 if completed else None),
@@ -196,33 +244,48 @@ def _summary(results: list[dict]) -> dict:
     "median_model_calls": (
       statistics.median(r["model_calls"] for r in results) if results else None
     ),
+    "cost_usd": (
+      round(sum(r["cost_usd"] for r in results), 2)
+      if results and all(r.get("cost_usd") is not None for r in results) else None
+    ),
     "failed": sum(1 for r in results if r["status"] == "failed"),
   }
 
 
-def run(parallel: int = DEFAULT_PARALLEL, reader: str = "live") -> dict:
+def run(
+  parallel: int = DEFAULT_PARALLEL, reader: str = "live", at: str = "published",
+) -> dict:
   try:
     replay = json.loads(REPLAY_SET.read_text(encoding="utf-8"))
   except FileNotFoundError:
     raise SystemExit("No replay set yet; run `memory_benchmark.py freeze` first.")
+  if at not in {"published", "recorded"}:
+    raise SystemExit("Replay at `published` or `recorded` commits.")
   commit = _published_commit()
-  existing = _current_note_paths(commit)
   guidance = (load_recall_guidance() or {}) if reader == "live" else {}
+  cases = replay["cases"]
+  if at == "recorded":
+    cases = [case for case in cases if case.get("commit")]
+    if not cases:
+      raise SystemExit("This replay set has no recorded commits; freeze it again.")
+  existing: dict[str, set[str]] = {}
 
-  def read(question):
-    return READERS[reader](question, commit, guidance)
+  def replay_case(case):
+    pinned = case["commit"] if at == "recorded" else commit
+    if pinned not in existing:
+      existing[pinned] = _current_note_paths(pinned)
+    return _replay(
+      case, existing[pinned], lambda question: READERS[reader](question, pinned, guidance),
+    )
 
   previous = sorted(RUNS.glob("*.json"))
   with ThreadPoolExecutor(max_workers=max(1, parallel)) as pool:
-    results = list(pool.map(
-      lambda case: _replay(case, existing, read),
-      replay["cases"],
-    ))
+    results = list(pool.map(replay_case, cases))
   record = {
-    "schema": 2,
+    "schema": 3,
     "at": datetime.now(UTC).isoformat(),
     "reader": reader,
-    "graph_commit": commit,
+    "graph_commit": commit if at == "published" else "recorded",
     "guidance": guidance.get("instruction") or "",
     "replay_frozen_at": replay["frozen_at"],
     "summary": _summary(results),
@@ -244,16 +307,113 @@ def run(parallel: int = DEFAULT_PARALLEL, reader: str = "live") -> dict:
   return record
 
 
+def _publish_synthetic(fixture: dict) -> str:
+  """Publish the fixture's notes as this DATA_DIR's only graph."""
+  import memory_store as store
+  seed = store.ROOT / "seed"
+  (seed / "mocs").mkdir(parents=True, exist_ok=True)
+  (seed / "notes").mkdir(exist_ok=True)
+  (seed / "index.md").write_text("# Memory\n\n- [[synthetic]]\n", encoding="utf-8")
+  _, staging = store.start_staging(seed)
+  notes = fixture["notes"]
+  (staging / "mocs" / "synthetic.md").write_text("# Synthetic\n\n" + "".join(
+    f"- [[{note['id']}]]\n" for note in notes
+  ), encoding="utf-8")
+  nodes = [
+    {"id": "index", "type": "moc", "title": "Memory", "path": "index.md"},
+    {"id": "synthetic", "type": "moc", "title": "Synthetic", "path": "mocs/synthetic.md"},
+  ]
+  for note in notes:
+    (staging / "notes" / f"{note['id']}.md").write_text(
+      f"---\ntype: note\ntitle: {note['title']}\ndescription: {note['description']}\n"
+      f"---\n\n{note['body']}\n", encoding="utf-8",
+    )
+    nodes.append({"id": note["id"], "type": "note", "title": note["title"],
+                  "description": note["description"], "path": f"notes/{note['id']}.md"})
+  (staging / "graph.json").write_text(json.dumps({"nodes": nodes, "problems": [], "edges": [
+    {"kind": "link", "source": "index", "target": "synthetic"},
+    *({"kind": "link", "source": "synthetic", "target": note["id"]} for note in notes),
+  ]}), encoding="utf-8")
+  return store.publish(staging)["commit"]
+
+
+def _synthetic_replay(fixture: dict, reader: str, parallel: int) -> dict:
+  """Replay the fixture in this process's (throwaway) DATA_DIR."""
+  commit = _publish_synthetic(fixture)
+  language = {note["id"]: note["lang"] for note in fixture["notes"]}
+  existing = {f"notes/{note_id}.md" for note_id in language}
+  cases = [
+    {
+      "read_id": f"synthetic-{number}",
+      "question": lookup["question"],
+      "expected": [f"notes/{note_id}.md" for note_id in lookup["expected"]],
+      "pair": "same" if all(language[n] == lookup["lang"] for n in lookup["expected"]) else "cross",
+      "lang": lookup["lang"],
+    }
+    for number, lookup in enumerate(fixture["lookups"], 1)
+  ]
+  with ThreadPoolExecutor(max_workers=max(1, parallel)) as pool:
+    results = list(pool.map(lambda case: {
+      **_replay(case, existing, lambda q: READERS[reader](q, commit, {})),
+      "pair": case["pair"], "lang": case["lang"],
+    }, cases))
+  return {
+    "reader": reader,
+    "summary": {
+      pair: _scores([r for r in results if r["pair"] == pair])
+      for pair in ("same", "cross")
+    },
+    "results": results,
+  }
+
+
+def synthetic(reader: str = "shortlist", parallel: int = DEFAULT_PARALLEL,
+              fixture_path: Path = SYNTHETIC_SET) -> dict:
+  """Replay the synthetic multilingual set without touching any real graph.
+
+  The throwaway graph needs its own DATA_DIR, which Memory's modules read at
+  import, so the replay runs in a child process. Provider logins resolve as
+  they would here.
+  """
+  from memory_text_provider import _auth_dir
+  with tempfile.TemporaryDirectory(prefix="memory-synthetic-") as data_dir:
+    env = {
+      **os.environ, "DATA_DIR": data_dir,
+      "CLAUDE_CONFIG_DIR": _auth_dir("CLAUDE_CONFIG_DIR", "claude"),
+      "CODEX_HOME": _auth_dir("CODEX_HOME", "codex"),
+    }
+    child = subprocess.run(
+      [sys.executable, str(Path(__file__).resolve()), "_synthetic", str(fixture_path),
+       reader, str(parallel)],
+      env=env, capture_output=True, text=True, check=False,
+    )
+  if child.returncode != 0:
+    raise RuntimeError(f"synthetic replay failed: {child.stderr.strip()[-2000:]}")
+  return json.loads(child.stdout)
+
+
 def main(argv: list[str]) -> int:
   command = argv[1] if len(argv) > 1 else ""
   if command == "freeze":
     replay = freeze(int(argv[2]) if len(argv) > 2 else DEFAULT_SIZE)
     print(f"Froze {len(replay['cases'])} audited lookups into {REPLAY_SET}.")
     return 0
+  if command == "_synthetic":
+    fixture = json.loads(Path(argv[2]).read_text(encoding="utf-8"))
+    print(json.dumps(_synthetic_replay(fixture, argv[3], int(argv[4])), ensure_ascii=False))
+    return 0
+  if command == "synthetic":
+    record = synthetic(
+      argv[2] if len(argv) > 2 else "shortlist",
+      int(argv[3]) if len(argv) > 3 else DEFAULT_PARALLEL,
+    )
+    print(json.dumps({"reader": record["reader"], "summary": record["summary"]}, indent=1))
+    return 0
   if command == "run":
     record = run(
       int(argv[2]) if len(argv) > 2 else DEFAULT_PARALLEL,
       argv[3] if len(argv) > 3 else "live",
+      argv[4] if len(argv) > 4 else "published",
     )
     print(json.dumps({
       key: record[key]

@@ -187,7 +187,7 @@ def test_previous_summary_requires_same_graph_reader_and_replay(monkeypatch, sta
     ("c" * 40, "live", "t1", False),
     ("c" * 40, "live", "t0", True),
   ]:
-    prior.write_text(json.dumps({"schema": 2, "guidance": "", "graph_commit": graph, "reader": reader,
+    prior.write_text(json.dumps({"schema": 3, "guidance": "", "graph_commit": graph, "reader": reader,
                                  "replay_frozen_at": frozen,
                                  "summary": {"marker": True}}))
     record = memory_benchmark.run(parallel=1)
@@ -201,3 +201,90 @@ def test_shortlist_mode_measures_candidates_without_calling_a_selector(monkeypat
   result = reader("route", "c" * 40, {})
   assert result.files == ("notes/route.md",)
   assert memory_benchmark._usage(result) == (0, 0, [])
+
+
+def test_freeze_keeps_the_lookup_commit_confirmed_misses_and_a_stable_split(state):
+  _write(state / "read-log" / "d.jsonl", [
+    {"read_id": "r1", "question": "Where does the partner live?", "commit": "a" * 40},
+  ])
+  _write(state / "recall-audit" / "d.jsonl", [
+    {"read_id": "r1", "at": "2026-09-01", "outcome": "miss",
+     "live_selected": ["notes/a.md"], "missed_nodes": ["notes/b.md", "notes/gone.md"]},
+  ])
+
+  [case] = memory_benchmark.freeze()["cases"]
+
+  assert case["commit"] == "a" * 40
+  assert case["missed"] == ["notes/b.md"]
+  assert case["split"] == memory_benchmark.split_of("r1") in {"dev", "test"}
+
+
+def test_recorded_replay_reads_each_case_at_its_own_commit(monkeypatch, state):
+  (state / "benchmark").mkdir()
+  memory_benchmark.REPLAY_SET.write_text(json.dumps({
+    "frozen_at": "t0", "cases": [
+      {"read_id": "r1", "question": "q1", "expected": ["notes/a.md", "notes/b.md"],
+       "missed": ["notes/b.md"], "commit": "1" * 40, "split": "dev"},
+      {"read_id": "r2", "question": "q2", "expected": ["notes/a.md"],
+       "commit": "2" * 40, "split": "test"},
+      {"read_id": "r3", "question": "q3", "expected": ["notes/a.md"]},
+    ],
+  }))
+  seen = []
+  receipt = {"provider": "claude", "outcome": "ok", "skipped": False,
+             "usage_receipt": {"cost_usd": 0.25, "usage": {
+               "input_tokens": 1, "output_tokens": 1}}}
+
+  def reader(question, commit, _guidance):
+    seen.append((question, commit))
+    return ReplayRead(RESULT_HIT, ("notes/a.md", "notes/b.md"), (receipt,))
+  monkeypatch.setitem(memory_benchmark.READERS, "live", reader)
+
+  record = memory_benchmark.run(parallel=1, at="recorded")
+
+  # A case frozen before commits were recorded cannot be replayed as recorded.
+  assert seen == [("q1", "1" * 40), ("q2", "2" * 40)]
+  summary = record["summary"]
+  assert summary["previously_missed_found"] == "1/1"
+  assert summary["cost_usd"] == 0.5
+  assert summary["dev"]["cases"] == summary["test"]["cases"] == 1
+
+
+def test_benchmark_output_can_live_outside_the_memory_state(monkeypatch, tmp_path):
+  import importlib
+  monkeypatch.setenv("MEMORY_BENCHMARK_DIR", str(tmp_path / "scratch"))
+  module = importlib.reload(memory_benchmark)
+  try:
+    assert module.REPLAY_SET == tmp_path / "scratch" / "replay-set.json"
+    assert module.RUNS == tmp_path / "scratch" / "runs"
+  finally:
+    monkeypatch.delenv("MEMORY_BENCHMARK_DIR")
+    importlib.reload(memory_benchmark)
+
+
+def test_synthetic_multilingual_set_pairs_every_note_in_both_languages():
+  fixture = json.loads(memory_benchmark.SYNTHETIC_SET.read_text(encoding="utf-8"))
+  language = {note["id"]: note["lang"] for note in fixture["notes"]}
+  pairs = {"same": set(), "cross": set()}
+  for lookup in fixture["lookups"]:
+    assert lookup["expected"] and set(lookup["expected"]) <= language.keys()
+    same = all(language[note] == lookup["lang"] for note in lookup["expected"])
+    pairs["same" if same else "cross"].update(
+      (note, lookup["lang"]) for note in lookup["expected"]
+    )
+  # Each note is asked for once in its own language and once in the other.
+  assert pairs["same"] == {(note, lang) for note, lang in language.items()}
+  assert pairs["cross"] == {
+    (note, "bs" if lang == "en" else "en") for note, lang in language.items()
+  }
+
+
+def test_synthetic_replay_reports_same_and_cross_language_apart():
+  record = memory_benchmark.synthetic("shortlist", parallel=2)
+
+  summary = record["summary"]
+  assert summary["same"]["cases"] == summary["cross"]["cases"] == 24
+  assert summary["same"]["cost_usd"] == summary["cross"]["cost_usd"] == 0
+  # Word search finds a note only through shared words, so the cross-language
+  # half is where it falls short; the benchmark must keep that visible.
+  assert summary["cross"]["mean_recall"] < summary["same"]["mean_recall"]
