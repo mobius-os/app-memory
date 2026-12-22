@@ -1,23 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react'
-import { Moon, MemoryWriteSm, Pulse, Trash } from '@openai/apps-sdk-ui/components/Icon'
+import React, { useMemo } from 'react'
+import { Moon, MemoryWriteSm, Pulse, Trash, Warning } from '@openai/apps-sdk-ui/components/Icon'
+import { noModelAvailable, runProblem } from './overview.js'
+import { parseLines, useShared } from './useShared.js'
 
 // What Memory is doing and whether it works: the last nightly run, the notes it
 // changed, the facts chats saved for tonight, and how well live recall matched
 // the nightly replay. Read-only; every figure comes from Memory's app-state.
-
-function useShared(store, path, parse) {
-  const [value, setValue] = useState(null)
-  useEffect(() => store.subscribe(path, ({ body, present, error }) => {
-    if (error && body == null) return
-    if (!present || body == null) { setValue(null); return }
-    try { setValue(parse(body)) } catch { setValue(null) }
-  }), [store, path])
-  return value
-}
-
-const parseLines = (body) => body.split('\n').filter(Boolean).flatMap((line) => {
-  try { return [JSON.parse(line)] } catch { return [] }
-})
 
 function when(value, options = { dateStyle: 'medium', timeStyle: 'short' }) {
   const parsed = Date.parse(value || '')
@@ -76,7 +64,7 @@ function Meter({ value, label, detail }) {
   )
 }
 
-export function ActivityView({ store, graph, colorForNode, onOpenNode }) {
+export function ActivityView({ store, graph, colorForNode, onOpenNode, onOpenSettings }) {
   const captures = useShared(store, 'app-state/captures.jsonl', parseLines) || []
   const run = useShared(store, 'app-state/run-status.json', JSON.parse)
   const stats = useShared(store, 'app-state/recall-stats.json', JSON.parse)
@@ -88,6 +76,7 @@ export function ActivityView({ store, graph, colorForNode, onOpenNode }) {
   }, [graph])
 
   const published = run?.status === 'published'
+  const problem = runProblem(run)
   const learned = published
     ? (run.changed_paths || []).filter((path) => path.startsWith('notes/'))
       .map((path) => byPath.get(path)).filter(Boolean)
@@ -111,6 +100,17 @@ export function ActivityView({ store, graph, colorForNode, onOpenNode }) {
               {when(run.finished_at || run.started_at)}
               {duration != null && run.status !== 'running' && ` · took ${duration} min`}
             </p>
+          )}
+          {problem && (
+            <div className="mg-act-problem" role="status">
+              <Warning aria-hidden="true" />
+              <div>
+                <p>{problem}</p>
+                {onOpenSettings && noModelAvailable(run) && (
+                  <button type="button" onClick={onOpenSettings}>Choose background models</button>
+                )}
+              </div>
+            </div>
           )}
           {published && (
             <div className="mg-act-stats">
