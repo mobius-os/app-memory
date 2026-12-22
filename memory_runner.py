@@ -3597,10 +3597,13 @@ def _apply_normalized_proposal(
       source.is_symlink() or not source.is_file()
       or target.is_symlink() or not target.is_file()
     ):
-      # A link to a note that does not exist cannot be added; skipping it
-      # changes nothing else, so the batch's other edits still stand.
-      _log(f"skipped proposed graph link with a missing endpoint: {source_rel} -> {target_rel}")
-      continue
+      # The link may be the only route to a note this batch creates, so the
+      # whole item is rejected and tried again rather than filed without it.
+      raise ProposalValidationError(
+        "link_endpoint_missing",
+        f"proposed graph link has a missing endpoint: {source_rel} -> {target_rel}",
+        path=source_rel,
+      )
     text = source.read_text(encoding="utf-8")
     target_id = Path(target_rel).stem
     linked = {

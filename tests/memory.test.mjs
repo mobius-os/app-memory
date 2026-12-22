@@ -227,7 +227,7 @@ test('reader returns a bounded catalogue then verified pinned body pages', () =>
   assert.match(expander, /next_cursor/)
   // Paging guidance travels with the read tool, so it loads when the tool is used.
   const readTool = manifest.tools.find((tool) => tool.name === 'read').description
-  assert.match(corePrompt, /`read` tool \(`memory_read`\); its\s+description explains paging/)
+  assert.match(corePrompt, /`read` tool \(`memory_read`\); its\s+description\s+explains\s+paging/)
   assert.match(readTool, /Read every catalogue page with Memory's `read`[\s\S]*?before\s+deciding/)
   assert.match(readTool, /repeat `read` with the exact same lookup\s+id and selection and that cursor/)
   assert.match(readTool, /never repeat `search` merely because a catalogue or body/)

@@ -802,6 +802,7 @@ def test_member_rotation_keeps_waiting_order_when_members_change(state, tmp_path
   # Defects found while applying a batch reject that item, not the night.
   "contextual_link_requires_map_rewrite",
   "routing_document_too_large",
+  "link_endpoint_missing",
 ])
 def test_lanes_rotate_and_a_rejected_item_defers_without_blocking(
   state, monkeypatch, tmp_path, rejection_code,

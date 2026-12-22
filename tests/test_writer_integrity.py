@@ -120,15 +120,17 @@ def test_later_contextual_failure_rolls_back_earlier_link_update(graph):
   assert (graph/'mocs/preferences.md').read_bytes()==old_map
 
 
-def test_link_to_a_missing_note_is_skipped_and_the_batch_still_applies(graph):
-  before=(graph/'index.md').read_text()
+def test_link_to_a_missing_note_rejects_the_batch_and_restores_the_graph(graph):
+  before={p:p.read_bytes() for p in graph.rglob('*.md')}
+  # The map that should route the new note does not exist, so applying the rest
+  # would leave the note without the place the analyst chose for it.
   p=normalize(proposal(updates=[{'path':'notes/time.md','content':note('Prefers evening sessions; supersedes mornings','chat:old, chat:c01')}],
-    links=[{'from':'index.md','to':'notes/gone.md','cue':'Nothing there'},
-           {'from':'index.md','to':'notes/time.md','cue':'Session timing'}]))
-  writer._apply_validated_proposal(graph,p,baseline=writer.build_graph(graph,usage={}))
-  assert 'evening' in (graph/'notes/time.md').read_text()
-  assert (graph/'index.md').read_text()==before.rstrip()+'\n\n- [[time]] — Session timing\n'
-  assert '[[gone]]' not in (graph/'index.md').read_text()
+    links=[{'from':'index.md','to':'notes/time.md','cue':'Session timing'},
+           {'from':'mocs/gone.md','to':'notes/time.md','cue':'Session timing'}]))
+  with pytest.raises(writer.ProposalValidationError) as raised:
+    writer._apply_validated_proposal(graph,p,baseline=writer.build_graph(graph,usage={}))
+  assert raised.value.code=='link_endpoint_missing'
+  assert {p:p.read_bytes() for p in graph.rglob('*.md')}==before
 
 
 def test_oversized_routing_document_is_a_proposal_defect_not_a_run_failure(graph,monkeypatch):
