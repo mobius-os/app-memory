@@ -72,7 +72,6 @@ export const CSS = `
   -webkit-tap-highlight-color: transparent;
   outline: none;
 }
-.mg-graph-canvas:focus-visible { box-shadow: inset 0 0 0 2px var(--focus-edge); }
 .mg-graph-controls {
   position: absolute;
   right: 12px;
