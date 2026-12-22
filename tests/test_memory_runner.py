@@ -274,6 +274,26 @@ class MemoryRunnerTests(unittest.TestCase):
         [("agreed", "deep_replay")],
       )
 
+  def test_a_failed_night_records_why(self):
+    with tempfile.TemporaryDirectory() as raw:
+      store, runner = _load(Path(raw))
+      seed = Path(raw) / "seed"
+      _shared_seed(seed)
+      runner.SEED_DIR = seed
+      runner._app_id = lambda: 7
+      runner._app_active = lambda _app_id: True
+
+      def fail(*_args):
+        raise ValueError("unreadable source: " + "x" * 600)
+
+      runner._collect_archived_source_lifecycle = fail
+      self.assertEqual(asyncio.run(runner.run()), 1)
+      status = json.loads((store.STATE / "run-status.json").read_text())
+      self.assertEqual(status["status"], "failed")
+      self.assertEqual(status["error_class"], "ValueError")
+      self.assertTrue(status["error_message"].startswith("unreadable source: "))
+      self.assertEqual(len(status["error_message"]), 500)
+
   def test_standing_followups_cannot_keep_the_writer_busy_on_quiet_nights(self):
     with tempfile.TemporaryDirectory() as raw:
       store, runner = _load(Path(raw))
