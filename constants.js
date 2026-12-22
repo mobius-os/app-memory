@@ -185,53 +185,6 @@ export const S = {
     overflow: 'hidden', textOverflow: 'ellipsis',
   },
 
-  listWrap: { position: 'absolute', inset: 0, overflowY: 'auto', padding: '0 0 24px' },
-  table: { width: '100%', tableLayout: 'fixed', borderCollapse: 'collapse', fontSize: 13 },
-  th: {
-    position: 'sticky', top: 0, zIndex: 1, background: 'var(--surface)',
-    color: 'var(--muted)', fontWeight: 650, fontSize: 11.5, textTransform: 'none',
-    letterSpacing: 0, padding: '11px 12px', borderBottom: '1px solid var(--border)',
-    whiteSpace: 'nowrap', userSelect: 'none',
-  },
-  // The sortable-header button fills the cell and inherits its typography so it
-  // looks identical to the old <th onClick>, while being natively focusable +
-  // keyboard-activatable. Padding lives on the <th>, so the button carries none.
-  thButton: {
-    display: 'flex', alignItems: 'center', gap: 0, width: '100%', padding: 0, margin: 0,
-    border: 0, background: 'transparent', cursor: 'pointer', font: 'inherit',
-    color: 'inherit', letterSpacing: 'inherit', textTransform: 'inherit', textAlign: 'inherit',
-  },
-  thMain: { display: 'block', lineHeight: 1.05 },
-  thSub: {
-    display: 'block', marginTop: 3, fontSize: 9, fontWeight: 600, color: 'var(--muted)',
-    textTransform: 'none', letterSpacing: 0, opacity: 0.8,
-  },
-  sortCaret: { marginLeft: 5, fontSize: 11, color: 'var(--accent)' },
-  tr: { cursor: 'pointer', borderBottom: '1px solid var(--border-light, var(--border))' },
-  td: { padding: '10px 12px', verticalAlign: 'middle', color: 'var(--text)' },
-  tdTitle: {
-    padding: '10px 12px', fontWeight: 600, minWidth: 0,
-  },
-  rowTitle: { display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 },
-  rowTitleText: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-  tdMeta: {
-    textAlign: 'right', color: 'var(--muted)', fontVariantNumeric: 'tabular-nums',
-    whiteSpace: 'nowrap',
-  },
-  rowDot: {
-    width: 9, height: 9, borderRadius: '50%', flexShrink: 0, display: 'inline-block',
-    boxShadow: '0 0 0 3px var(--surface)',
-  },
-  typeTag: {
-    fontSize: 10.5, fontWeight: 600, padding: '2px 8px', borderRadius: 999,
-    background: 'var(--surface-2)', color: 'var(--muted)', letterSpacing: 0,
-    border: '1px solid var(--border)',
-  },
-  typeMoc: {
-    background: 'var(--accent-dim)', color: 'var(--accent)',
-    borderColor: 'transparent',
-  },
-
   scrim: { position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.5)', zIndex: 20 },
   panel: {
     position: 'absolute', zIndex: 21, background: 'var(--surface)',
@@ -332,12 +285,11 @@ export const S = {
     animation: 'mg-pulse 1s ease-in-out infinite',
   },
   pre: { whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontFamily: 'var(--mono)', fontSize: 12.5 },
-  panelFoot: { padding: 12, borderTop: '1px solid var(--border)', background: 'var(--surface)' },
+  panelFoot: { padding: '10px 16px', borderTop: '1px solid var(--border)', background: 'var(--surface)', display: 'flex' },
   discussBtn: {
-    width: '100%', border: 'none', borderRadius: 10, padding: '10px 14px',
-    background: 'var(--accent-hover, var(--accent))', color: 'var(--accent-fg)', fontSize: 14, fontWeight: 600,
+    border: '1px solid var(--btn-edge)', borderRadius: 10, padding: '0 16px', height: 44,
+    background: 'var(--btn-fill)', color: 'var(--text)', fontSize: 14, fontWeight: 650,
     cursor: 'pointer', fontFamily: 'var(--font)', display: 'flex', alignItems: 'center',
-    justifyContent: 'center', transition: 'filter 0.15s, transform 0.05s',
-    boxShadow: '0 6px 18px var(--accent-dim)',
+    justifyContent: 'center', gap: 8, marginLeft: 'auto', transition: 'background 0.15s, transform 0.05s',
   },
 };
