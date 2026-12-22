@@ -7,8 +7,10 @@ import os
 import re
 import signal
 import shutil
+import stat
 import subprocess
 import tempfile
+import time
 from dataclasses import dataclass
 
 
@@ -291,6 +293,28 @@ def available_provider(requested: str = "auto") -> str | None:
   return None
 
 
+def _work_dir() -> str:
+  """The one empty private folder every confined call runs in.
+
+  Claude Code tells some models their working folder ahead of the prompt, so a
+  folder per call would keep them from ever reading the cached block. The
+  calls have no tools, so nothing is written here. A folder someone else could
+  have prepared is refused: the CLI reads instructions from where it runs.
+  """
+  path = os.path.join(tempfile.gettempdir(), f"memory-agent-{os.getuid()}")
+  try:
+    os.mkdir(path, 0o700)
+  except FileExistsError:
+    pass
+  info = os.lstat(path)
+  if (
+    not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+    or stat.S_IMODE(info.st_mode) & 0o077
+  ):
+    raise OSError(f"{path} is not a private folder")
+  return path
+
+
 def run_text(
   provider: str,
   prompt: str,
@@ -308,6 +332,7 @@ def run_text(
   where its automatic prefix cache applies.
   """
   provider = (provider or "").strip().lower()
+  started = time.monotonic()
   stable_prefix = stable_prefix or None
   stdin_text = prompt
   if provider == "claude":
@@ -376,63 +401,54 @@ def run_text(
     )
 
   try:
-    with tempfile.TemporaryDirectory(prefix="memory-agent-") as cwd:
-      proc = subprocess.Popen(
-        cmd,
-        cwd=cwd,
-        env=env,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        start_new_session=True,
-      )
-      _ACTIVE_PROCESS_GROUPS.add(proc.pid)
+    proc = subprocess.Popen(
+      cmd,
+      cwd=_work_dir(),
+      env=env,
+      stdin=subprocess.PIPE,
+      stdout=subprocess.PIPE,
+      stderr=subprocess.PIPE,
+      text=True,
+      start_new_session=True,
+    )
+    _ACTIVE_PROCESS_GROUPS.add(proc.pid)
+    try:
       try:
-        try:
-          stdout, stderr = proc.communicate(stdin_text, timeout=timeout)
-        except subprocess.TimeoutExpired:
-          _kill_process_group(proc.pid)
-          proc.communicate()
-          return TextResult(None, ProviderFailure("timeout"))
-      finally:
-        _ACTIVE_PROCESS_GROUPS.discard(proc.pid)
+        stdout, stderr = proc.communicate(stdin_text, timeout=timeout)
+      except subprocess.TimeoutExpired:
+        _kill_process_group(proc.pid)
+        proc.communicate()
+        return TextResult(None, ProviderFailure("timeout"))
+    finally:
+      _ACTIVE_PROCESS_GROUPS.discard(proc.pid)
   except OSError:
     return TextResult(
       None, ProviderFailure("provider_unavailable", True, "provider"),
     )
   streamed = provider == "claude" and bool(stable_prefix)
-  if proc.returncode != 0:
+  final = _claude_stream_result(stdout or "") if streamed else None
+  if proc.returncode != 0 or (final and final[3]):
     # A stream also carries the model's own text, which may quote a note about
     # a "usage limit"; only the CLI's final report says why the call failed.
-    evidence = _final_event(stdout or "") if streamed else None
-    failure = classify_process_failure(
-      proc.returncode, evidence or stdout or "", stderr or "",
-    )
-    if streamed and not failure.terminal and _cache_request_rejected(
-      f"{stderr}\n{stdout}",
-    ):
+    evidence = final[0] if final else stdout or ""
+    if final and _cache_request_rejected(f"{stderr}\n{evidence}"):
       # A CLI or API change refused the cached block: the call still works
       # as one uncached prompt, which is what Memory sent before caching.
       return run_text(
         provider, stable_prefix + STABLE_PREFIX_SEPARATOR + prompt,
-        model=model, effort=effort, timeout=timeout,
+        model=model, effort=effort,
+        timeout=max(1, int(timeout - (time.monotonic() - started))),
       )
-    return TextResult(None, failure)
+    return TextResult(
+      None,
+      classify_process_failure(proc.returncode or 1, evidence, stderr or ""),
+    )
   usage = None
   cost_usd = None
   if streamed:
-    parsed_stream = _claude_stream_result(stdout or "")
-    if parsed_stream is None:
+    if final is None:
       return TextResult(None, ProviderFailure("invalid_output"))
-    value, usage, cost_usd, is_error = parsed_stream
-    if is_error:
-      if _cache_request_rejected(value):
-        return run_text(
-          provider, stable_prefix + STABLE_PREFIX_SEPARATOR + prompt,
-          model=model, effort=effort, timeout=timeout,
-        )
-      return TextResult(None, classify_process_failure(1, value, stderr or ""))
+    value, usage, cost_usd, _is_error = final
   elif provider == "claude":
     parsed = _claude_result(stdout or "")
     if parsed is None:

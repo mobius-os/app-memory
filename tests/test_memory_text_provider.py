@@ -1,5 +1,6 @@
 import json
 import os
+import tempfile
 import unittest
 from unittest import mock
 
@@ -230,6 +231,63 @@ class MemoryTextProviderTests(unittest.TestCase):
       ):
         failure = provider.run_text("claude", "item", stable_prefix="rules").failure
       self.assertEqual((failure.code, failure.terminal), (code, terminal))
+
+  def test_a_reply_that_quotes_the_cache_setting_is_not_a_refusal(self):
+    calls = []
+
+    class FakePopen:
+      pid = 999996
+      returncode = 1
+
+      def __init__(self, cmd, **_kwargs):
+        calls.append(cmd)
+
+      def communicate(self, value=None, timeout=None):
+        return "\n".join([
+          json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "text", "text": "The note explains cache_control."},
+          ]}}),
+          json.dumps({"type": "result", "is_error": True, "result": "API Error: 529"}),
+        ]), ""
+
+    with (
+      mock.patch.dict(os.environ, {"CLAUDE_CLI_PATH": "/usr/bin/claude"}, clear=True),
+      mock.patch.object(provider.subprocess, "Popen", FakePopen),
+    ):
+      result = provider.run_text("claude", "item", stable_prefix="rules")
+
+    self.assertEqual(result.failure.code, "process_exit_1")
+    self.assertEqual(result.failure.detail, "API Error: 529")
+    self.assertEqual(len(calls), 1)
+
+  def test_every_call_runs_in_one_private_folder(self):
+    folders = []
+    for prompt in ("one", "two"):
+      captured = {}
+      with (
+        mock.patch.dict(os.environ, {"CLAUDE_CLI_PATH": "/usr/bin/claude"}, clear=True),
+        mock.patch.object(
+          provider.subprocess, "Popen",
+          self._popen(json.dumps({"result": "ok"}), captured),
+        ),
+      ):
+        provider.run_text("claude", prompt)
+      folders.append(captured["cwd"])
+
+    self.assertEqual(folders[0], folders[1])
+    self.assertEqual(os.stat(folders[0]).st_mode & 0o777, 0o700)
+
+  def test_a_work_folder_open_to_others_is_refused(self):
+    with tempfile.TemporaryDirectory() as root:
+      folder = os.path.join(root, f"memory-agent-{os.getuid()}")
+      os.mkdir(folder)
+      os.chmod(folder, 0o777)
+      with (
+        mock.patch.dict(os.environ, {"CLAUDE_CLI_PATH": "/usr/bin/claude"}, clear=True),
+        mock.patch.object(provider.tempfile, "gettempdir", lambda: root),
+      ):
+        result = provider.run_text("claude", "item")
+    self.assertEqual(result.failure.code, "provider_unavailable")
 
   def test_timeout_kills_and_reaps_the_whole_provider_session(self):
     captured = {}

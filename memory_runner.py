@@ -2632,8 +2632,8 @@ opaque retained-source marker that is deliberately not a chat backlink.
 DATA carries `existing_graph_changes`, apply it on top: its `mocs` and `notes`
 rows were added or retitled by tonight's earlier work, and its `removed` paths
 no longer exist. The
-`existing_graph.mocs` rows are [path,title,description] for every current map;
-`existing_graph.notes` rows are [path,title] for every current note. Use these
+`existing_graph.mocs` rows are [path,title,description] for every map;
+`existing_graph.notes` rows are [path,title] for every note. Use these
 identities to find plausible existing facts and potential duplicates, then
 request their complete bodies when the title is not enough. A title match is
 not proof of relevance; do not infer the claim or its provenance from a title. `existing_note_contents`
@@ -2737,7 +2737,7 @@ Complete all four nightly duties in one coherent pass:
    `deep` holds the reference selection from a reader that saw every note
    title, with `missed` (reference-only notes, bodies in `missed_nodes` as of
    `deep.revision`) and `overreach` (live-only notes). A carried-over note may
-   have changed or been retired since; check `existing_graph` before
+   have changed or been retired since; check `existing_graph` and its changes before
    restoring one. The reference is evidence, not truth: judge
    each disagreement yourself against the request. When a genuinely useful
    note was missed, repair the shortest useful route in the SAME proposal: add
