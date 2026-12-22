@@ -120,13 +120,14 @@ export function detailOpacity(level, zoom, focused = false) {
   return clamp(Math.round((scale - level) * 25) / 5, 0, 1);
 }
 
-// A few short, real connections per topic keep the overview readable.
-// Prefer pairs that are visible from the start, then shorter connections.
-export function overviewBridges(links, topicOf, levels = new Map()) {
+// A few real connections per topic keep the overview readable. Rank them by
+// the graph alone, never by positions that are still settling: prefer pairs
+// visible from the start, then links between well-connected notes.
+export function overviewBridges(links, topicOf, levels = new Map(), degreeOf = () => 0) {
   const edges = links.filter(link => !link.sameCluster).map(link => ({
     level: Math.max(levels.get(link.s.id) || 0, levels.get(link.t.id) || 0),
-    link, distance: Math.hypot(link.s.x - link.t.x, link.s.y - link.t.y),
-  })).sort((a, b) => a.level - b.level || a.distance - b.distance);
+    link, weight: degreeOf(link.s.id) + degreeOf(link.t.id),
+  })).sort((a, b) => a.level - b.level || b.weight - a.weight);
   const counts = new Map();
   const pairs = new Map();
   const bridges = new Set();

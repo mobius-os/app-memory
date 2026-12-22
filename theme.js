@@ -174,7 +174,6 @@ export const CSS = `
 
 @media (hover: hover) {
   .mg-legend-row:hover { background: var(--surface-2); }
-  .mg-settings-btn:hover { color: var(--text); }
   .mg-node-back:hover { background: var(--border); }
 }
 .mg-node-back svg { width: 18px; height: 18px; }
@@ -650,7 +649,8 @@ export const CSS = `
   max-width:72ch; margin:0 !important; color:var(--text);
   font-size:14.5px; line-height:1.6;
 }
-.mg-md > * { max-width:72ch; margin-inline:auto; overflow-wrap:anywhere; }
+/* One reading measure for the whole note, set in the body's own font size. */
+.mg-md { padding-inline: max(24px, (100% - 72ch) / 2); overflow-wrap:anywhere; }
 .mg-reader-length { margin-top:20px; font-size:12px; color:var(--muted); }
 .mg-reader-tools, .mg-find-head {
   display:flex; align-items:center; justify-content:space-between; gap:8px;
@@ -752,7 +752,7 @@ export const CSS = `
     animation: mg-panel-in 0.18s cubic-bezier(0.22,1,0.36,1);
   }
   .mg-panel .mg-tag-row {
-    flex-wrap: nowrap !important; overflow-x: auto; padding: 0 12px 7px !important;
+    flex-wrap: nowrap !important; overflow-x: auto; padding: 0 0 7px !important;
     scrollbar-width: none;
   }
   .mg-panel .mg-tag-row::-webkit-scrollbar { display: none; }
@@ -761,9 +761,6 @@ export const CSS = `
     font-size: 15px !important;
     line-height: 1.6 !important;
   }
-  .mg-md h1 { font-size: 17px !important; }
-  .mg-md h2 { font-size: 15px; }
-  .mg-md h3 { font-size: 13px !important; }
   .mg-md p { margin: 8px 0 !important; }
   .mg-md ul, .mg-md ol { margin: 8px 0 !important; }
   .mg-md code { font-size: 0.82em !important; }
@@ -775,7 +772,7 @@ export const CSS = `
 /* /mobius-ui:ReducedMotion */
 
 .mg-md h1, .mg-md h2, .mg-md h3 { margin: 16px 0 7px; line-height: 1.25; font-weight: 700; letter-spacing: 0; }
-.mg-md h1 { font-size: 19px; } .mg-md h2 { font-size: 16px; } .mg-md h3 { font-size: 14px; }
+.mg-md h1 { font-size: 19px; } .mg-md h2 { font-size: 17px; } .mg-md h3 { font-size: 15px; }
 .mg-md h1:first-child, .mg-md h2:first-child, .mg-md h3:first-child { margin-top: 0; }
 .mg-md p { margin: 9px 0; }
 .mg-md ul, .mg-md ol { margin: 9px 0; padding-left: 22px; }
@@ -865,11 +862,11 @@ export const CSS = `
 .mg-home-alert {
   display: flex; align-items: center; gap: 12px; width: 100%; margin-top: 28px;
   padding: 14px 16px; border-radius: 12px; cursor: pointer; text-align: left; font: inherit; color: var(--text);
-  border: 1px solid color-mix(in srgb, var(--warning, #e0a43a) 45%, var(--border));
-  background: color-mix(in srgb, var(--warning, #e0a43a) 8%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--border));
+  background: color-mix(in srgb, var(--warning) 8%, var(--surface));
 }
-.mg-home-alert:hover { background: color-mix(in srgb, var(--warning, #e0a43a) 12%, var(--surface)); }
-.mg-home-alert-icon { width: 20px; height: 20px; color: var(--warning, #e0a43a); flex: none; }
+.mg-home-alert:hover { background: color-mix(in srgb, var(--warning) 12%, var(--surface)); }
+.mg-home-alert-icon { width: 20px; height: 20px; color: var(--warning); flex: none; }
 .mg-home-alert-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .mg-home-alert-main strong { font-size: 14px; font-weight: 650; }
 .mg-home-alert-main span { font-size: 13px; color: var(--muted); line-height: 1.45; }
@@ -958,10 +955,10 @@ export const CSS = `
 
 .mg-act-problem {
   display: flex; gap: 12px; margin-top: 16px; padding: 14px 16px; border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--warning, #e0a43a) 45%, var(--border));
-  background: color-mix(in srgb, var(--warning, #e0a43a) 8%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--border));
+  background: color-mix(in srgb, var(--warning) 8%, var(--surface));
 }
-.mg-act-problem > svg { width: 20px; height: 20px; flex: none; color: var(--warning, #e0a43a); margin-top: 1px; }
+.mg-act-problem > svg { width: 20px; height: 20px; flex: none; color: var(--warning); margin-top: 1px; }
 .mg-act-problem p { margin: 0; font-size: 14px; line-height: 1.5; color: var(--text); }
 .mg-act-problem .mg-action { margin-top: 10px; }
 

@@ -75,6 +75,7 @@
     "graph/viewport.mjs",
     "graph/simulation.mjs",
     "ui/HomeView.jsx",
+    "ui/searchNav.js",
     "ui/overview.js",
     "ui/useShared.js",
     "ui/Picker.jsx",

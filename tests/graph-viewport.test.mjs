@@ -53,12 +53,13 @@ test('overview adapts to a tall or wide pane without changing stored positions',
   assert.deepEqual(overviewProjection(nodes.slice(0, 2), 400, 760, 20), { x: 1, y: 1 })
 })
 
-test('overview bridges preserve short real connections, bounding dense pairs in both directions', () => {
-  const a = { x: 0, y: 0, topic: 'A' }
-  const b = x => ({ x, y: 0, topic: 'B' })
-  const links = [{ s: a, t: b(10) }, { s: a, t: b(4) }, { s: b(2), t: a },
-    { s: a, t: a, sameCluster: true }, { s: a, t: { x: 30, y: 0, topic: 'C' } }]
-  const bridges = overviewBridges(links, node => node.topic)
+test('overview bridges prefer well-connected notes, bounding dense pairs in both directions', () => {
+  const a = { id: 'a', topic: 'A' }
+  const b = id => ({ id, topic: 'B' })
+  const links = [{ s: a, t: b('b1') }, { s: a, t: b('b2') }, { s: b('b3'), t: a },
+    { s: a, t: a, sameCluster: true }, { s: a, t: { id: 'c', topic: 'C' } }]
+  const degree = { b1: 1, b2: 3, b3: 5 }
+  const bridges = overviewBridges(links, node => node.topic, new Map(), id => degree[id] || 0)
   assert.deepEqual([...bridges], [links[2], links[1], links[4]])
   assert.equal(links.length, 5)
 })
@@ -109,8 +110,8 @@ test('the overview keeps each topic and its largest notes, then reveals smaller 
 })
 
 test('cross-topic links favour endpoints available without zooming', () => {
-  const hub = { x: 0, y: 0, topic: 'A', id: 'a' }
-  const links = [1, 2, 3].map(x => ({ s: hub, t: { id: x, x, y: 0, topic: 'B' } }))
+  const hub = { topic: 'A', id: 'a' }
+  const links = [1, 2, 3].map(id => ({ s: hub, t: { id, topic: 'B' } }))
   const bridges = overviewBridges(links, n => n.topic, new Map([[1, 1.8], [2, 1.4]]))
   assert.deepEqual([...bridges], [links[2], links[1]])
 })

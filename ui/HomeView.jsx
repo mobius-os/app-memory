@@ -12,7 +12,8 @@ import { parseLines, useShared } from './useShared.js'
 
 // Memory's front door. It answers three questions in order: can I find what
 // it knows (search), is anything wrong (an exception line only when a run did
-// not finish), and what does it know (recent notes, topics, most relied on).
+// not finish), and what does it know (recent notes, topics, most recalled).
+// The search drawer reuses the same search block over a short recent list.
 
 export function NoteRow({ node, color, meta, onOpen }) {
   return (

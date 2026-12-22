@@ -116,13 +116,12 @@ export function MemoryList({
               </button>
             ) : null}
           </label>
-          <div className="mg-seg" role="radiogroup" aria-label="Sort memories">
+          <div className="mg-seg" role="group" aria-label="Sort memories">
             {SORTS.map((s) => (
               <button
                 key={s.key}
                 type="button"
-                role="radio"
-                aria-checked={active.key === s.key}
+                aria-pressed={active.key === s.key}
                 className={`mg-seg-btn${active.key === s.key ? ' is-on' : ''}`}
                 onClick={() => onSort(s.key)}
                 disabled={Boolean(filter.trim())}

@@ -41,6 +41,7 @@ import {
 import { MemoryGraphRenderer, preloadGraphLayoutCache } from './graph/render.jsx'
 import { MemoryList, sortMemoryNodes } from './ui/MemoryList.jsx'
 import { HomeView, NoteRow, SearchDrawer } from './ui/HomeView.jsx'
+import { openSearchEntry } from './ui/searchNav.js'
 import { Picker } from './ui/Picker.jsx'
 import { buildTopics, relatedMemories } from './ui/overview.js'
 import { EmptyConstellation } from './ui/EmptyConstellation.jsx'
@@ -225,7 +226,7 @@ export default function App({ appId, token }) {
     searchNav.current = null;
     setSearchOpen(false);
   }, []);
-  const startSearch = useCallback(async () => {
+  const startSearch = useCallback(() => {
     if (searchInput.current) {
       searchInput.current.focus();
       searchInput.current.scrollIntoView({ block: 'nearest' });
@@ -233,15 +234,7 @@ export default function App({ appId, token }) {
     }
     if (searchNav.current) return;
     setLegendOpen(false);
-    const handle = window.mobius.nav.open('memory-search', {
-      onBack: () => { searchNav.current = null; setSearchOpen(false); },
-      onForward: () => { searchNav.current = handle; setSearchOpen(true); },
-    });
-    searchNav.current = handle;
-    const { status } = await handle.outcome;
-    if (searchNav.current !== handle) return;
-    if (status === 'owned') setSearchOpen(true);
-    else searchNav.current = null;
+    openSearchEntry(window.mobius?.nav, searchNav, setSearchOpen);
   }, []);
   useEffect(() => {
     if (status !== 'ready' || selected || searchOpen || settingsOpen || detailPresentation === 'direct') return;

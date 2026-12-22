@@ -227,7 +227,7 @@ export function MemoryGraphRenderer({
       return {
         transforms: null,
         levels, opacity: new Map(), fitScale: 1,
-        bridges: local ? null : overviewBridges(linkIdx, clusterKeyOf, levels),
+        bridges: local ? null : overviewBridges(linkIdx, clusterKeyOf, levels, (id) => neighbors.get(id)?.size || 0),
         graph, sim, signature, cacheKey, nodesById, neighbors, ranks, links: linkIdx,
         indexById: new Map(graph.nodes.map((node, index) => [node.id, index])),
         savedAtTick: sim.settled ? sim.ticks : -1,

@@ -192,7 +192,7 @@ export const S = {
     color: 'var(--muted)', fontSize: 13, padding: 18, textAlign: 'center',
   },
   panelBody: {
-    flex: 1, overflowY: 'auto', padding: '4px 24px 24px', fontSize: 15, lineHeight: 1.65,
+    flex: 1, overflowY: 'auto', paddingTop: 4, paddingBottom: 24, fontSize: 15, lineHeight: 1.65,
     minHeight: 0,
   },
   notePlaceholder: { display: 'flex', flexDirection: 'column', gap: 11, paddingTop: 4 },
