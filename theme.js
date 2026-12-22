@@ -218,10 +218,6 @@ export const CSS = `
   box-shadow: none;
   animation: none;
 }
-.mg-panel--direct .mg-md {
-  width: min(920px, 100%);
-  margin-inline: auto;
-}
 .mg-panel--direct .mg-panel-foot { justify-content: center; }
 .mg-direct-pending {
   position: absolute;
