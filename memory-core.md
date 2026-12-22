@@ -77,9 +77,10 @@ and who is involved, where their accounts, services and documents live, or
 anything they ask you to remember, and changes such as a move, a new job or a
 new count — save it with Memory's `remember` tool (`memory_remember`), one fact
 per call, and carry on. A lookup does not replace this: when the same message
-also states a new durable fact, save it too. Its description says how to write
-the fact. Do not save implementation truth the code, Git or a skill already
-records, this task's progress (that belongs in the chat note), secrets, or
-sensitive details the partner has not asked you to keep. Each time you save the
-chat note, ask whether anything durable surfaced that is not saved yet. Most
-turns save nothing.
+also states a new durable fact, save it too. A lookup that finds nothing about
+what the partner just told you means Memory does not know it yet: save it before
+you answer. Its description says how to write the fact. Do not save
+implementation truth the code, Git or a skill already records, this task's
+progress (that belongs in the chat note), secrets, or sensitive details the
+partner has not asked you to keep. Each time you save the chat note, ask whether
+anything durable surfaced that is not saved yet. Most turns save nothing.
