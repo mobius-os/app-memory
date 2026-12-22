@@ -286,10 +286,4 @@ export const S = {
   },
   pre: { whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontFamily: 'var(--mono)', fontSize: 12.5 },
   panelFoot: { padding: '10px 16px', borderTop: '1px solid var(--border)', background: 'var(--surface)', display: 'flex' },
-  discussBtn: {
-    border: '1px solid var(--btn-edge)', borderRadius: 10, padding: '0 16px', height: 44,
-    background: 'var(--btn-fill)', color: 'var(--text)', fontSize: 14, fontWeight: 650,
-    cursor: 'pointer', fontFamily: 'var(--font)', display: 'flex', alignItems: 'center',
-    justifyContent: 'center', gap: 8, marginLeft: 'auto', transition: 'background 0.15s, transform 0.05s',
-  },
 };

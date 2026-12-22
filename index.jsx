@@ -23,6 +23,7 @@ import {
   cssVar,
   effectiveReadCount,
   escapeHtml,
+  memoryLocation,
   memoryNoteIntent,
   neutralizeMemoryMarkdown,
   nodeRadius,
@@ -75,6 +76,7 @@ export {
   MEMORY_SANITIZE_OPTIONS,
   buildLocalGraphData,
   effectiveReadCount,
+  memoryLocation,
   memoryNoteIntent,
   neutralizeMemoryMarkdown,
   nodeRadius,
@@ -131,12 +133,17 @@ function isKnownAgentProvider(provider) {
 }
 
 export default function App({ appId, token }) {
+  // A fresh frame reopens the view, and Settings section, last shown here.
+  const nav = window.mobius?.nav;
+  const [startLocation] = useState(() => memoryLocation(
+    typeof nav?.setLocation === 'function' ? nav.location : null,
+  ));
   const [graph, setGraph] = useState(null);
   const [usageCounts, setUsageCounts] = useState({});
   const [revision, setRevision] = useState(null);
   const [status, setStatus] = useState('loading'); // loading | ready | empty | error
   const [errMsg, setErrMsg] = useState('');
-  const [view, setView] = useState('graph'); // graph | home | list | activity
+  const [view, setView] = useState(startLocation.view); // graph | home | list | activity
   // The gesture hint teaches the graph once; the first touch retires it.
   const [graphTouched, setGraphTouched] = useState(false);
   const [selected, setSelected] = useState(null); // node object
@@ -156,8 +163,8 @@ export default function App({ appId, token }) {
   const [legendOpen, setLegendOpen] = useState(() => (
     typeof window === 'undefined' || window.matchMedia('(min-width: 720px)').matches
   ));
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsSection, setSettingsSection] = useState('schedule');
+  const [settingsOpen, setSettingsOpen] = useState(startLocation.settings !== null);
+  const [settingsSection, setSettingsSection] = useState(startLocation.settings || 'schedule');
   const [scheduleStatus, setScheduleStatus] = useState('idle'); // idle | loading | ready | error
   const [scheduleCron, setScheduleCron] = useState('30 5 * * *');
   const [scheduleTime, setScheduleTime] = useState('05:30');
@@ -219,6 +226,7 @@ export default function App({ appId, token }) {
   const settingsButtonRef = useRef(null);
   const settingsDialogRef = useRef(null);
   const settingsCloseRef = useRef(null);
+  const settingsRestoredRef = useRef(startLocation.settings !== null);
   // One-shot guards for the open-outcome analytics signals: the graph.json
   // subscribe callback re-fires on every revalidation and maintenance rebuild,
   // so without these the open/empty signals would inflate on a single session.
@@ -815,7 +823,6 @@ export default function App({ appId, token }) {
       setAgentMessage(err.message || 'Could not load agent settings.');
       if (!settingsLoaded) {
         setSettingsStatus('error');
-        setSettingsMessage(err.message || 'Could not load settings.');
       }
     }
   }, [appId, authHeaders]);
@@ -863,19 +870,28 @@ export default function App({ appId, token }) {
     }
   }, [appId, authHeaders]);
 
+  // Restore the open section, not any unsaved settings values.
   useEffect(() => {
-    if (!settingsOpen || scheduleStatus !== 'idle') return;
-    loadSchedule();
-  }, [settingsOpen, scheduleStatus, loadSchedule]);
+    nav?.setLocation?.({ view, settings: settingsOpen ? settingsSection : null });
+  }, [nav, view, settingsOpen, settingsSection]);
 
   useEffect(() => {
-    if (!settingsOpen || agentStatus !== 'idle') return;
+    if (!settingsOpen || settingsSection !== 'schedule' || scheduleStatus !== 'idle') return;
+    loadSchedule();
+  }, [settingsOpen, settingsSection, scheduleStatus, loadSchedule]);
+
+  useEffect(() => {
+    if (!settingsOpen || settingsSection !== 'agents' || agentStatus !== 'idle') return;
     loadAgentSettings();
-  }, [settingsOpen, agentStatus, loadAgentSettings]);
+  }, [settingsOpen, settingsSection, agentStatus, loadAgentSettings]);
 
   useEffect(() => {
     if (!settingsOpen) return undefined;
-    settingsCloseRef.current?.focus();
+    const opener = document.activeElement;
+    // A reload can reopen Settings in the background, so only an opening the
+    // user asked for takes focus.
+    if (!settingsRestoredRef.current) settingsCloseRef.current?.focus({ preventScroll: true });
+    settingsRestoredRef.current = false;
     const onKey = (event) => {
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -892,10 +908,11 @@ export default function App({ appId, token }) {
       }
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
+      const outside = !settingsDialogRef.current.contains(document.activeElement);
+      if (event.shiftKey && (outside || document.activeElement === first)) {
         event.preventDefault();
         last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
+      } else if (!event.shiftKey && (outside || document.activeElement === last)) {
         event.preventDefault();
         first.focus();
       }
@@ -903,7 +920,11 @@ export default function App({ appId, token }) {
     window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('keydown', onKey);
-      window.requestAnimationFrame(() => settingsButtonRef.current?.focus());
+      window.requestAnimationFrame(() => {
+        // Leave focus alone when it is in another frame or already moved on.
+        if (!document.hasFocus() || document.activeElement !== document.body) return;
+        (opener?.isConnected && opener !== document.body ? opener : settingsButtonRef.current)?.focus({ preventScroll: true });
+      });
     };
   }, [settingsOpen]);
 
@@ -1317,7 +1338,6 @@ export default function App({ appId, token }) {
           >
             <header className="mg-settings-head">
               <div>
-                <div className="mg-settings-kicker">Memory control</div>
                 <h2 id="mg-settings-title">Memory settings</h2>
                 <p>Choose when Memory reviews and which background agents it uses.</p>
               </div>
@@ -1328,37 +1348,46 @@ export default function App({ appId, token }) {
                 onClick={() => setSettingsOpen(false)}
                 aria-label="Close settings"
               >
-                ×
+                <X aria-hidden="true" />
               </button>
             </header>
 
             <div className="mg-settings-layout">
-              <nav className="mg-settings-nav" aria-label="Memory settings sections">
+              <nav className="mg-settings-nav" role="tablist" aria-label="Memory settings sections">
                 {[
-                  ['schedule', 'Schedule', 'When nightly review runs'],
-                  ['agents', 'Background agents', 'Models and priority'],
-                ].map(([key, label, hint]) => (
+                  ['schedule', 'Schedule'],
+                  ['agents', 'Background agents'],
+                ].map(([key, label]) => (
                   <button
                     key={key}
                     type="button"
                     className={`mg-settings-nav-item${settingsSection === key ? ' is-active' : ''}`}
                     onClick={() => setSettingsSection(key)}
-                    aria-current={settingsSection === key ? 'page' : undefined}
+                    onKeyDown={(event) => {
+                      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+                      event.preventDefault();
+                      const next = event.key === 'Home' ? 'schedule' : event.key === 'End' ? 'agents'
+                        : key === 'schedule' ? 'agents' : 'schedule';
+                      setSettingsSection(next);
+                      document.getElementById(`mg-settings-tab-${next}`)?.focus({ preventScroll: true });
+                    }}
+                    id={`mg-settings-tab-${key}`}
+                    role="tab"
+                    tabIndex={settingsSection === key ? 0 : -1}
+                    aria-controls="mg-settings-panel"
+                    aria-selected={settingsSection === key}
                   >
-                    <span>{label}</span>
-                    <small>{hint}</small>
+                    {label}
                   </button>
                 ))}
               </nav>
 
-              <div className="mg-settings-content mg-scroll">
+              <div key={settingsSection} className="mg-settings-content mg-scroll" role="tabpanel"
+                id="mg-settings-panel" aria-labelledby={`mg-settings-tab-${settingsSection}`} tabIndex={0}>
                 {settingsSection === 'schedule' && (
                   <div className="mg-settings-section">
                     <div className="mg-section-intro">
-                      <div>
-                        <div className="mg-settings-kicker">Nightly maintenance</div>
-                        <h3>Choose a quiet review time</h3>
-                      </div>
+                      <h3>Daily review</h3>
                       <p>Memory reviews recent learning and recall quality once each day.</p>
                     </div>
                     {scheduleStatus === 'idle' || scheduleStatus === 'loading' ? (
@@ -1366,7 +1395,7 @@ export default function App({ appId, token }) {
                     ) : scheduleStatus === 'error' ? (
                       <div className="mg-settings-callout is-error">
                         <span>{scheduleMessage}</span>
-                        <button type="button" onClick={loadSchedule}>Retry</button>
+                        <button type="button" className="mg-action" onClick={loadSchedule}>Retry</button>
                       </div>
                     ) : (
                       <div className="mg-schedule-card">
@@ -1419,10 +1448,7 @@ export default function App({ appId, token }) {
                 {settingsSection === 'agents' && (
                   <div className="mg-settings-section">
                     <div className="mg-section-intro">
-                      <div>
-                        <div className="mg-settings-kicker">Background agents</div>
-                        <h3>Choose who maintains Memory</h3>
-                      </div>
+                      <h3>Who runs the review</h3>
                       <p>Tried in order. Drag to change priority; each row can follow Möbius Settings or use its own model.</p>
                     </div>
                     {agentStatus === 'idle' || agentStatus === 'loading' ? (
@@ -1430,7 +1456,7 @@ export default function App({ appId, token }) {
                     ) : agentStatus === 'error' ? (
                       <div className="mg-settings-callout is-error">
                         <span>{agentMessage}</span>
-                        <button type="button" onClick={loadAgentSettings}>Retry</button>
+                        <button type="button" className="mg-action" onClick={loadAgentSettings}>Retry</button>
                       </div>
                     ) : (
                       <BackgroundAgentList
@@ -1495,7 +1521,7 @@ export default function App({ appId, token }) {
                   : agentMessage}
               </span>
               <button
-                className="mg-settings-save"
+                className="mg-action mg-settings-save"
                 type="button"
                 onClick={settingsSection === 'schedule' ? saveSchedule : saveAgentSettings}
                 disabled={
@@ -1899,7 +1925,7 @@ export default function App({ appId, token }) {
             </div>
 
             <div style={S.panelFoot} className="mg-panel-foot">
-              <button type="button" style={S.discussBtn} className="mg-discuss" onClick={() => discuss(selected)}>
+              <button type="button" className="mg-action mg-discuss" onClick={() => discuss(selected)}>
                 <ChatGlyph />
                 Discuss in a new chat
               </button>
