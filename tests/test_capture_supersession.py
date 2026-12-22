@@ -428,6 +428,10 @@ def test_audit_supplies_missed_note_current_body_routing_line_and_where_it_was_l
 @pytest.mark.parametrize("live,stage", [
   ({"method": "search_pick", "shortlisted": [{"path": "notes/x.md"}]},
    "shortlisted_not_selected"),
+  ({"method": "search_pick", "shortlisted": [], "title_only": [{"path": "notes/x.md"}]},
+   "title_not_selected"),
+  ({"method": "search_pick", "shortlisted": [], "title_only": [{"path": "notes/x.md"}],
+    "source": "lexical_fallback"}, "selector_unavailable"),
   ({"method": "search_pick", "shortlisted": []}, "not_shortlisted"),
   ({"opened": [{"path": "notes/x.md"}]}, "opened_not_selected"),
   ({"frontier_at_stop": [{"from": "m", "nodes": [{"path": "notes/x.md"}]}]}, "listed_not_opened"),
@@ -553,6 +557,7 @@ def test_search_pick_trace_reaches_the_writer_as_shortlist_exposure_not_walk_lab
   found = LiveLookup(
     status="hit", commit=commit, stop_reason="selector_finished",
     candidates=(garden, jun), selected=(garden,),
+    title_only=(Candidate("sea-swims", "notes/sea-swims.md", "Sea swims", ""),),
     decisions=({"round": 1, "source": "model", "selected": ["garden-plan"]},),
   )
   memory_store.record_read(
@@ -564,7 +569,7 @@ def test_search_pick_trace_reaches_the_writer_as_shortlist_exposure_not_walk_lab
   )[0]
   replay = {
     "read_id": trace["read_id"],
-    "selected": [jun.path, "notes/beach-trips.md"],
+    "selected": [jun.path, "notes/beach-trips.md", "notes/sea-swims.md"],
     "reason": "Jun and beach preferences bear on the visit",
   }
   audits = memory_runner._audit_reads(commit, [trace], [replay])
@@ -579,7 +584,9 @@ def test_search_pick_trace_reaches_the_writer_as_shortlist_exposure_not_walk_lab
   assert data["read_audits"][0]["deep"]["missed_exposure"] == {
     jun.path: "shortlisted_not_selected",
     "notes/beach-trips.md": "not_shortlisted",
+    "notes/sea-swims.md": "title_not_selected",
   }
+  assert "title_only" not in live
   prompt = memory_runner._proposal_prompt(graph, [], audits)
   assert (
     "`not_shortlisted` means the note was\n   not returned within the shortlist:"

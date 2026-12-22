@@ -84,8 +84,9 @@ class LiveLookup:
     # `opened` keeps the walk trace's key but here holds the shortlist: the
     # selector saw each one's title and description, never a body. The
     # nightly audit keys on `method` to present it as `shortlisted` and to
-    # label a missed note shortlisted-not-selected or not-shortlisted
-    # (memory_runner._live_exposure). `frontier_at_stop` is always empty.
+    # label where a missed note was lost (memory_runner._live_exposure).
+    # `title_only` holds the notes it saw by title alone, and
+    # `frontier_at_stop` is always empty.
     return {
       "method": "search_pick",
       "rounds": 1,
@@ -94,7 +95,9 @@ class LiveLookup:
         {"id": item.id, "path": item.path, "rank": rank}
         for rank, item in enumerate(self.candidates, 1)
       ],
-      "title_only": len(self.title_only),
+      "title_only": [
+        {"id": item.id, "path": item.path} for item in self.title_only
+      ],
       "selected": [item.path for item in self.selected],
       "decisions": list(self.decisions),
       "frontier_at_stop": [],

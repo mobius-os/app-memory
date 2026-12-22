@@ -323,18 +323,19 @@ decision, a lexical choice over the same notes stands in and the trace
 records `lexical_fallback`. There is no selected-answer count cap, and an
 empty pick is a correct empty result. The trace records `method:
 search_pick` and lists every shortlisted candidate (under the walk-era key
-`opened`) with its rank, and `title_only` counts the notes shown by title
+`opened`) with its rank, and `title_only` lists the notes shown by title
 alone. The nightly audit sends the ordered paths once as `shortlisted` and
-labels each missed note `shortlisted_not_selected` (shown but not picked) or
+labels each missed note `shortlisted_not_selected` (shown but not picked),
+`title_not_selected` (outside the shortlist, its title shown but not picked) or
 `not_shortlisted` (not returned within the shortlist: either its text did
 not match the request, or it ranked below the shortlist's boundary); traces
 recorded before the search pick have no method and keep the walk's labels.
 When `live.source` is `lexical_fallback` and the stop reason is
-`selector_unavailable`, a shortlisted miss is not evidence that the model
-rejected the note. A note absent from the shortlist remains `not_shortlisted`,
+`selector_unavailable`, a miss it was shown is not evidence that the model
+rejected the note. A note it was not shown remains `not_shortlisted`,
 regardless of selector availability.
-A `not_shortlisted` note was still shown by title, so its miss also means
-the title did not signal what the note decides.
+A `title_not_selected` note is a shortlist miss too, and its title did not
+signal what the note decides.
 For a shortlist miss the label does not distinguish a vocabulary gap from a low rank. The writer checks, by
 comparing the request's words against the note's title, description, cues
 and body, before rewriting a description: only a vocabulary gap is repaired

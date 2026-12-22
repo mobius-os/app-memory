@@ -8,6 +8,8 @@ from unittest import mock
 
 import pytest
 
+import memory_runner
+
 
 @pytest.fixture
 def memory(tmp_path):
@@ -236,7 +238,11 @@ def test_pick_sees_unranked_notes_by_title_in_any_language(memory):
   )
   assert "OTHER NOTES" in prompts[0] and "zubar | Stomatolog samo subotom" in prompts[0]
   assert search._answer(result).files == ("notes/zubar.md",)
-  assert result.trace()["title_only"] == len(others)
+  trace = result.trace()
+  assert trace["title_only"] == [{"id": item.id, "path": item.path} for item in others]
+  # A pick by title is the model's own, not one the host put in its place.
+  assert memory_runner._host_selection_override(trace, ["notes/zubar.md"]) is False
+  assert memory_runner._host_selection_override(trace, []) is True
 
 
 def test_titles_past_the_pick_bound_drop_lowest_ranked_first(memory, monkeypatch):
