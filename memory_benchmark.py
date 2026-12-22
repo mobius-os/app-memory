@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from memory_index import shortlist
+from memory_index import catalogue
 from memory_search import (
   RESULT_EMPTY, RESULT_FAILED, RESULT_HIT, deep_replay_batch, retrieve_at,
 )
@@ -65,8 +65,9 @@ def retrieve_deep(question: str, commit: str, _guidance: dict) -> ReplayRead:
 
 
 def retrieve_shortlist(question: str, commit: str, _guidance: dict) -> ReplayRead:
-  """Provider-free ceiling on recall, not a simulation of final selection."""
-  paths = tuple(item.path for item in shortlist(commit, question))
+  """Provider-free ceiling on recall: every note the selector would see."""
+  ranked, others, _complete = catalogue(commit, question)
+  paths = tuple(item.path for item in ranked + others)
   return ReplayRead(RESULT_HIT if paths else RESULT_EMPTY, paths)
 
 

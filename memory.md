@@ -313,15 +313,18 @@ stemmer or stopword list. Lexical matching needs shared indexed terms; it
 does not translate between languages.
 
 The search's top 200 notes form the shortlist. The provider then sees each
-candidate's id, title and description, never its body, and selects in one
-decision. An oversized set of summaries is shortened without removing any
-candidate IDs, and a model pick using it marks discovery partial. A pick can
-name only shortlisted notes. With no usable provider
-decision, a lexical choice over the same shortlist stands in and the trace
+candidate's id, title and description, never its body, plus the id and title
+of every other reachable note, and selects in one decision; a title can
+apply in any language or wording. An oversized set of summaries is shortened
+without removing any candidate IDs, titles past the same bound drop the
+lowest-ranked first, and a model pick using either marks discovery partial.
+A pick can name only notes it was shown. With no usable provider
+decision, a lexical choice over the same notes stands in and the trace
 records `lexical_fallback`. There is no selected-answer count cap, and an
 empty pick is a correct empty result. The trace records `method:
 search_pick` and lists every shortlisted candidate (under the walk-era key
-`opened`) with its rank. The nightly audit sends the ordered paths once as `shortlisted` and
+`opened`) with its rank, and `title_only` counts the notes shown by title
+alone. The nightly audit sends the ordered paths once as `shortlisted` and
 labels each missed note `shortlisted_not_selected` (shown but not picked) or
 `not_shortlisted` (not returned within the shortlist: either its text did
 not match the request, or it ranked below the shortlist's boundary); traces
@@ -330,6 +333,8 @@ When `live.source` is `lexical_fallback` and the stop reason is
 `selector_unavailable`, a shortlisted miss is not evidence that the model
 rejected the note. A note absent from the shortlist remains `not_shortlisted`,
 regardless of selector availability.
+A `not_shortlisted` note was still shown by title, so its miss also means
+the title did not signal what the note decides.
 For a shortlist miss the label does not distinguish a vocabulary gap from a low rank. The writer checks, by
 comparing the request's words against the note's title, description, cues
 and body, before rewriting a description: only a vocabulary gap is repaired

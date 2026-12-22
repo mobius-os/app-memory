@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Callable
 
 from memory_graph import recall_nodes
-from memory_index import Candidate, format_candidates, query_terms, shortlist
+from memory_index import Candidate, catalogue, format_candidates, format_titles, query_terms
 from memory_store import (
   RECALL_EXECUTION_RETENTION_SECONDS,
   load_recall_guidance,
@@ -77,6 +77,8 @@ class LiveLookup:
   decisions: tuple[dict, ...] = ()
   elapsed_ms: int = 0
   discovery_complete: bool = True
+  # Every other note the selector saw by title alone, outside the shortlist.
+  title_only: tuple[Candidate, ...] = ()
 
   def trace(self) -> dict:
     # `opened` keeps the walk trace's key but here holds the shortlist: the
@@ -92,6 +94,7 @@ class LiveLookup:
         {"id": item.id, "path": item.path, "rank": rank}
         for rank, item in enumerate(self.candidates, 1)
       ],
+      "title_only": len(self.title_only),
       "selected": [item.path for item in self.selected],
       "decisions": list(self.decisions),
       "frontier_at_stop": [],
@@ -199,7 +202,7 @@ extra plausibly relevant note."""
 
 
 def _pick_prompt(
-  question: str, rows: str, *, guidance: str = "",
+  question: str, rows: str, *, guidance: str = "", others: str = "",
 ) -> str:
   nightly_guidance = (
     "\nNIGHTLY AUDIT GUIDANCE:\n"
@@ -222,14 +225,18 @@ REQUEST:
 
 CANDIDATES (id | title | description when distinct):
 {rows}
-"""
+""" + (f"""
+OTHER NOTES the text search did not rank (id | title). Judge them by the same
+rule; a title can apply even when it shares no words with the request:
+{others}
+""" if others else "")
 
 
 def _parse_pick(raw: str | None, candidates: list[Candidate]) -> list[str] | None:
   """Candidate ids the selector chose, or None when it gave no valid decision.
 
-  The selector may name a note by id or by path; anything that is not a
-  shortlisted candidate is dropped, so a pick can never escape the shortlist.
+  The selector may name a note by id or by path; anything it was not shown
+  is dropped, so a pick can never escape the notes it saw.
   """
   action = json_object(raw)
   chosen = action.get("selected") if isinstance(action, dict) else None
@@ -267,9 +274,10 @@ def lookup(
 ) -> LiveLookup:
   """Shortlist this commit's notes by full-text search, then pick once.
 
-  The selector sees only each candidate's id, title and description. With
-  no provider, or no valid decision from it, a lexical choice over the same
-  shortlist stands in and is traced as `lexical_fallback`.
+  The selector sees each shortlisted note's id, title and description, and
+  every other note's id and title. With no provider, or no valid decision
+  from it, a lexical choice over the same notes stands in and is traced as
+  `lexical_fallback`.
   """
   started = time.monotonic()
   guidance_record = (
@@ -277,7 +285,8 @@ def lookup(
     if guidance_record is None else guidance_record
   )
   guidance = str(guidance_record.get("instruction") or "").strip()
-  candidates = shortlist(commit, question)
+  ranked, others, titles_complete = catalogue(commit, question)
+  candidates = ranked + others
   attempts: list[dict] = []
   reason = ""
   discovery_complete = True
@@ -287,8 +296,11 @@ def lookup(
   else:
     reply = None
     if text_call:
-      rows, discovery_complete = format_candidates(candidates)
-      reply = text_call(_pick_prompt(question, rows, guidance=guidance))
+      rows, discovery_complete = format_candidates(ranked) if ranked else ("", True)
+      discovery_complete = discovery_complete and titles_complete
+      reply = text_call(_pick_prompt(
+        question, rows, guidance=guidance, others=format_titles(others),
+      ))
     raw = reply.text if isinstance(reply, NavigatorCall) else reply
     attempts = list(reply.attempts) if isinstance(reply, NavigatorCall) else []
     selected_ids = _parse_pick(raw, candidates)
@@ -322,7 +334,8 @@ def lookup(
     status=RESULT_HIT if selected else RESULT_EMPTY,
     commit=commit,
     stop_reason=stop_reason,
-    candidates=tuple(candidates),
+    candidates=tuple(ranked),
+    title_only=tuple(others),
     selected=selected,
     decisions=(decision,),
     discovery_complete=discovery_complete or source == "lexical_fallback",

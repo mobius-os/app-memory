@@ -148,10 +148,14 @@ def test_only_root_linked_notes_enter_the_published_shortlist(memory):
   assert _ids(index, commit, "quiet") == ["quiet-ui"]
   assert _ids(index, commit, "whale") == []
 
-  def must_not_call(_prompt):
-    pytest.fail("unlinked notes must not reach the selector")
-
-  result = search.lookup("whale", commit, text_call=must_not_call)
+  prompts = []
+  result = search.lookup(
+    "whale", commit, text_call=lambda prompt: prompts.append(prompt) or '{"selected":["unlinked"]}',
+  )
+  # The selector sees every linked note by title, never the unlinked one,
+  # and cannot pick a note it was not shown.
+  assert "quiet-ui | Quiet interface" in prompts[0]
+  assert "unlinked" not in prompts[0] and "Whale" not in prompts[0]
   assert result.status == search.RESULT_EMPTY
 
 def test_candidate_prompt_keeps_distinct_metadata_without_repeating_identical_text():
@@ -215,3 +219,39 @@ def test_substitute_and_ambiguous_roots_cannot_route_recall(memory, roots, monke
   commit = store.publish(staging)["commit"]
   monkeypatch.setattr(search, "_live_text_call", lambda: None)
   assert search.retrieve_at("tea", commit, {}).reason == search.RESULT_REASON_READ_FAILED
+
+
+def test_pick_sees_unranked_notes_by_title_in_any_language(memory):
+  store, index, search = memory
+  notes = {**NOTES, "zubar": ("Stomatolog samo subotom", "Termini subotom ujutro", "Radnim danima ne može.")}
+  commit = _publish(store, notes)["commit"]
+  ranked, others, complete = index.catalogue(commit, "When should I book the dentist?")
+  assert complete
+  assert "zubar" not in {item.id for item in ranked}
+  assert index.Candidate("zubar", "notes/zubar.md", "Stomatolog samo subotom", "") in others
+  prompts = []
+  result = search.lookup(
+    "When should I book the dentist?", commit,
+    text_call=lambda prompt: prompts.append(prompt) or '{"selected":["zubar"]}',
+  )
+  assert "OTHER NOTES" in prompts[0] and "zubar | Stomatolog samo subotom" in prompts[0]
+  assert search._answer(result).files == ("notes/zubar.md",)
+  assert result.trace()["title_only"] == len(others)
+
+
+def test_titles_past_the_pick_bound_drop_lowest_ranked_first(memory, monkeypatch):
+  store, index, _search = memory
+  notes = {
+    f"n{number:02d}": (f"Train note {number}" if number < 3 else f"Other {number}", "d", "b")
+    for number in range(10)
+  }
+  commit = _publish(store, notes)["commit"]
+  # Room for the two other word matches and one more title.
+  matched, unmatched = len("n01 | Train note 1") + 2, len("n03 | Other 3") + 2
+  monkeypatch.setattr(index, "_MAX_PICK_CONTEXT_CHARS", 2 * matched + unmatched + 5)
+  ranked, others, complete = index.catalogue(commit, "train", limit=1)
+  assert len(ranked) == 1 and ranked[0].id in {"n00", "n01", "n02"}
+  # Word-matched notes outrank the unmatched ones, so they are kept.
+  assert not complete and len(others) == 3
+  assert {"n00", "n01", "n02"} - {ranked[0].id} <= {item.id for item in others}
+  assert [item.id for item in others] == sorted(item.id for item in others)

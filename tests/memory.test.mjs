@@ -217,7 +217,7 @@ test('reader returns a bounded catalogue then verified pinned body pages', () =>
   })
   assert.match(corePrompt, /Memory's `read`\s+tool \(`memory_read`/)
   assert.match(reader, /ready_pointer\(\)/)
-  assert.match(reader, /candidates = shortlist\(commit, question\)/)
+  assert.match(reader, /ranked, others, titles_complete = catalogue\(commit, question\)/)
   assert.match(reader, /node_id in allowed and node_id not in ids/)
   assert.match(reader, /search shortlist, then one pick/)
   assert.match(reader, /MOBIUS_RUN_TOKEN/)

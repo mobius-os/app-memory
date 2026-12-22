@@ -23,7 +23,7 @@ def _candidates(*ids: str) -> list[Candidate]:
 def shortlisted(monkeypatch):
   """Stand in for the index so these tests exercise only the pick."""
   found = _candidates("b", "a-two", "c-one", "c-two")
-  monkeypatch.setattr(memory_search, "shortlist", lambda _commit, _question: found)
+  monkeypatch.setattr(memory_search, "catalogue", lambda _commit, _question: (found, [], True))
   monkeypatch.setattr(memory_search, "load_recall_guidance", lambda: None)
   return found
 
@@ -133,8 +133,8 @@ def test_no_provider_uses_lexical_choice_without_a_prompt(shortlisted):
   assert result.decisions[0]["attempts"] == []
 
 
-def test_empty_shortlist_is_an_empty_result_without_a_model_call(monkeypatch):
-  monkeypatch.setattr(memory_search, "shortlist", lambda _commit, _question: [])
+def test_empty_graph_is_an_empty_result_without_a_model_call(monkeypatch):
+  monkeypatch.setattr(memory_search, "catalogue", lambda _commit, _question: ([], [], True))
   monkeypatch.setattr(memory_search, "load_recall_guidance", lambda: None)
 
   def never(_prompt):
@@ -432,7 +432,7 @@ def test_overlong_candidate_metadata_preserves_ids_and_marks_discovery_partial(m
     Candidate(f"note-{i}", f"notes/note-{i}.md", "Project", "x" * 10_000)
     for i in range(200)
   ]
-  monkeypatch.setattr(memory_search, "shortlist", lambda *_args: candidates)
+  monkeypatch.setattr(memory_search, "catalogue", lambda *_args: (candidates, [], True))
   prompts = []
   result = memory_search.lookup(
     "project", "0" * 40,
