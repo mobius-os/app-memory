@@ -67,6 +67,20 @@ export function memoryNoteIntent(value) {
   return MEMORY_NOTE_INTENT_RE.exec(value.trim())?.[1] || null;
 }
 
+export const MEMORY_VIEWS = ['graph', 'home', 'list', 'activity'];
+export const SETTINGS_SECTIONS = ['schedule', 'agents'];
+
+// The shell hands a fresh frame the last location this app reported. It may
+// be any JSON, so keep only a known view and settings section; anything else
+// falls back to the graph with Settings closed. Form values never live here.
+export function memoryLocation(value) {
+  const saved = value && typeof value === 'object' ? value : {};
+  return {
+    view: MEMORY_VIEWS.includes(saved.view) ? saved.view : 'graph',
+    settings: SETTINGS_SECTIONS.includes(saved.settings) ? saved.settings : null,
+  };
+}
+
 export function nodeRadius(node = {}) {
   const accessCount = Number(node.access_count);
   const safeAccessCount = Number.isFinite(accessCount) && accessCount > 0 ? accessCount : 0;

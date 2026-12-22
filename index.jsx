@@ -23,6 +23,7 @@ import {
   cssVar,
   effectiveReadCount,
   escapeHtml,
+  memoryLocation,
   memoryNoteIntent,
   neutralizeMemoryMarkdown,
   nodeRadius,
@@ -75,6 +76,7 @@ export {
   MEMORY_SANITIZE_OPTIONS,
   buildLocalGraphData,
   effectiveReadCount,
+  memoryLocation,
   memoryNoteIntent,
   neutralizeMemoryMarkdown,
   nodeRadius,
@@ -131,19 +133,17 @@ function isKnownAgentProvider(provider) {
 }
 
 export default function App({ appId, token }) {
+  // A fresh frame reopens the view, and Settings section, last shown here.
   const nav = window.mobius?.nav;
-  const [startLocation] = useState(() => (
-    typeof nav?.setLocation === 'function' ? nav.location : null
+  const [startLocation] = useState(() => memoryLocation(
+    typeof nav?.setLocation === 'function' ? nav.location : null,
   ));
   const [graph, setGraph] = useState(null);
   const [usageCounts, setUsageCounts] = useState({});
   const [revision, setRevision] = useState(null);
   const [status, setStatus] = useState('loading'); // loading | ready | empty | error
   const [errMsg, setErrMsg] = useState('');
-  const [view, setView] = useState(() => {
-    const saved = startLocation?.view;
-    return ['graph', 'home', 'list', 'activity'].includes(saved) ? saved : 'graph';
-  });
+  const [view, setView] = useState(startLocation.view); // graph | home | list | activity
   // The gesture hint teaches the graph once; the first touch retires it.
   const [graphTouched, setGraphTouched] = useState(false);
   const [selected, setSelected] = useState(null); // node object
@@ -163,12 +163,8 @@ export default function App({ appId, token }) {
   const [legendOpen, setLegendOpen] = useState(() => (
     typeof window === 'undefined' || window.matchMedia('(min-width: 720px)').matches
   ));
-  const [settingsOpen, setSettingsOpen] = useState(() => (
-    startLocation?.settings === 'schedule' || startLocation?.settings === 'agents'
-  ));
-  const [settingsSection, setSettingsSection] = useState(() => (
-    startLocation?.settings === 'agents' ? 'agents' : 'schedule'
-  ));
+  const [settingsOpen, setSettingsOpen] = useState(startLocation.settings !== null);
+  const [settingsSection, setSettingsSection] = useState(startLocation.settings || 'schedule');
   const [scheduleStatus, setScheduleStatus] = useState('idle'); // idle | loading | ready | error
   const [scheduleCron, setScheduleCron] = useState('30 5 * * *');
   const [scheduleTime, setScheduleTime] = useState('05:30');
