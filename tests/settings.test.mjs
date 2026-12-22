@@ -100,6 +100,12 @@ test('settings sections are keyboard tabs and focus returns when settings closes
   assert.match(source, /opener\?\.isConnected && opener !== document\.body \? opener : settingsButtonRef\.current/)
 })
 
+test('settings reopened by a reload never take focus from where the user is', () => {
+  assert.match(source, /settingsRestoredRef = useRef\(startLocation\.settings !== null\)/)
+  assert.match(source, /if \(!settingsRestoredRef\.current\) settingsCloseRef\.current\?\.focus/)
+  assert.match(source, /if \(!document\.hasFocus\(\) \|\| document\.activeElement !== document\.body\) return;/)
+})
+
 test('settings keep a fixed frame while only the section panel scrolls', () => {
   const rule = (selector) => css.match(new RegExp(`\\n${selector.replace('.', '\\.')} \\{([^}]*)\\}`))?.[1] || ''
   assert.match(rule('.mg-settings-deck'), /height: min\(620px, 100%\)/)

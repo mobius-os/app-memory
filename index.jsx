@@ -226,6 +226,7 @@ export default function App({ appId, token }) {
   const settingsButtonRef = useRef(null);
   const settingsDialogRef = useRef(null);
   const settingsCloseRef = useRef(null);
+  const settingsRestoredRef = useRef(startLocation.settings !== null);
   // One-shot guards for the open-outcome analytics signals: the graph.json
   // subscribe callback re-fires on every revalidation and maintenance rebuild,
   // so without these the open/empty signals would inflate on a single session.
@@ -887,7 +888,10 @@ export default function App({ appId, token }) {
   useEffect(() => {
     if (!settingsOpen) return undefined;
     const opener = document.activeElement;
-    settingsCloseRef.current?.focus({ preventScroll: true });
+    // A reload can reopen Settings in the background, so only an opening the
+    // user asked for takes focus.
+    if (!settingsRestoredRef.current) settingsCloseRef.current?.focus({ preventScroll: true });
+    settingsRestoredRef.current = false;
     const onKey = (event) => {
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -904,10 +908,11 @@ export default function App({ appId, token }) {
       }
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
+      const outside = !settingsDialogRef.current.contains(document.activeElement);
+      if (event.shiftKey && (outside || document.activeElement === first)) {
         event.preventDefault();
         last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
+      } else if (!event.shiftKey && (outside || document.activeElement === last)) {
         event.preventDefault();
         first.focus();
       }
@@ -916,6 +921,8 @@ export default function App({ appId, token }) {
     return () => {
       window.removeEventListener('keydown', onKey);
       window.requestAnimationFrame(() => {
+        // Leave focus alone when it is in another frame or already moved on.
+        if (!document.hasFocus() || document.activeElement !== document.body) return;
         (opener?.isConnected && opener !== document.body ? opener : settingsButtonRef.current)?.focus({ preventScroll: true });
       });
     };
