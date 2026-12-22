@@ -185,8 +185,9 @@ test('manifest activates Memory only through a system prompt contribution', () =
   assert.equal('job_authority' in manifest.permissions, false)
   assert.equal(manifest.schedule.initialize_on_install, true)
   assert.equal(manifest.embeds_agent, false)
-  // A search result is only usable through read, so both load together.
-  for (const name of ['search', 'read']) {
+  // A search result is only usable through read, and agents skip saving a
+  // correction when they must first go and find the tool.
+  for (const name of ['search', 'read', 'remember']) {
     assert.equal(manifest.tools.find((tool) => tool.name === name).always_load, true)
   }
   for (const file of [
