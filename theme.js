@@ -147,14 +147,9 @@ export const CSS = `
   .mg-tab:hover { color: var(--text); }
   .mg-node-back:not(:disabled):hover { background: var(--border); }
   .mg-close:hover { background: var(--border); color: var(--text); }
-  .mg-graph-control:not(:disabled):hover { background: var(--surface-2); }
 }
 .mg-node-back svg { width: 18px; height: 18px; }
 .mg-node-back:disabled { color: var(--muted); opacity: .4; cursor: default !important; }
-/* Keyboard-focus ring for the now-focusable list rows + sort-header buttons,
-   so the keyboard affordance these gained is actually visible. */
-.mg-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.mg-th:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 .mg-discuss { margin-left: auto; }
 
 /* mobius-ui:Scrollskin v2 — keep in sync; hidden by default, content stays scrollable. */
@@ -459,14 +454,6 @@ export const CSS = `
 }
 .mg-section-intro h3 { margin: 0 0 5px; font-size: 17px; line-height: 1.25; }
 .mg-section-intro p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
-.mg-schedule-card {
-  display: flex; align-items: end; flex-wrap: wrap; gap: 14px;
-  padding-top: 16px; border-top: 1px solid var(--border);
-}
-.mg-schedule-field { display: grid; gap: 6px; min-width: 0; }
-.mg-schedule-field > label, .mg-schedule-field > span {
-  color: var(--text); font-size: 13px; font-weight: 650;
-}
 .mg-schedule-card input {
   box-sizing: border-box;
   border: 1px solid var(--border);
@@ -779,15 +766,6 @@ export const CSS = `
   .mg-md p { margin: 8px 0 !important; }
   .mg-md ul, .mg-md ol { margin: 8px 0 !important; }
   .mg-md code { font-size: 0.82em !important; }
-  .mg-memory-list .mg-col-type,
-  .mg-memory-list .mg-col-size {
-    display: none;
-  }
-  .mg-memory-list th,
-  .mg-memory-list td {
-    padding-left: 10px !important;
-    padding-right: 10px !important;
-  }
 }
 @media (max-width: 350px) {
   .mg-brand > div:last-child { display: none; }
