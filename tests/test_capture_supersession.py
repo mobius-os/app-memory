@@ -428,9 +428,9 @@ def test_audit_supplies_missed_note_current_body_routing_line_and_where_it_was_l
 @pytest.mark.parametrize("live,stage", [
   ({"method": "search_pick", "shortlisted": [{"path": "notes/x.md"}]},
    "shortlisted_not_selected"),
-  ({"method": "search_pick", "shortlisted": [], "title_only": [{"path": "notes/x.md"}]},
+  ({"method": "search_pick", "shortlisted": [], "title_only": ["notes/x.md"]},
    "title_not_selected"),
-  ({"method": "search_pick", "shortlisted": [], "title_only": [{"path": "notes/x.md"}],
+  ({"method": "search_pick", "shortlisted": [], "title_only": ["notes/x.md"],
     "source": "lexical_fallback"}, "selector_unavailable"),
   ({"method": "search_pick", "shortlisted": []}, "not_shortlisted"),
   ({"opened": [{"path": "notes/x.md"}]}, "opened_not_selected"),

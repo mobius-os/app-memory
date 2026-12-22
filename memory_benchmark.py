@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from memory_index import catalogue
+from memory_index import shortlist
 from memory_search import (
   RESULT_EMPTY, RESULT_FAILED, RESULT_HIT, deep_replay_batch, retrieve_at,
 )
@@ -65,9 +65,8 @@ def retrieve_deep(question: str, commit: str, _guidance: dict) -> ReplayRead:
 
 
 def retrieve_shortlist(question: str, commit: str, _guidance: dict) -> ReplayRead:
-  """Provider-free ceiling on recall: every note the selector would see."""
-  ranked, others, _complete = catalogue(commit, question)
-  paths = tuple(item.path for item in ranked + others)
+  """Word search alone: provider-free, and what a ranking change moves."""
+  paths = tuple(item.path for item in shortlist(commit, question))
   return ReplayRead(RESULT_HIT if paths else RESULT_EMPTY, paths)
 
 
@@ -103,7 +102,8 @@ def freeze(size: int = DEFAULT_SIZE) -> dict:
   worth recalling carry no expectation to score and are left out.
   """
   reads = {
-    row["read_id"]: row for path in sorted((STATE / "read-log").glob("*.jsonl"))
+    row["read_id"]: {key: row.get(key) for key in ("question", "commit")}
+    for path in sorted((STATE / "read-log").glob("*.jsonl"))
     for row in read_jsonl(path)
     if isinstance(row.get("read_id"), str) and isinstance(row.get("question"), str)
   }

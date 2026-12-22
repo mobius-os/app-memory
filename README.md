@@ -77,11 +77,12 @@ writer isolation, and access boundaries before it could supply candidates.
 
 **Reproducing the comparison.** `python3 memory_benchmark.py freeze` saves
 a private set of audited positive cases. `run 1 shortlist` (with the same
-script) measures candidate coverage without calling a model; `run 1 live`
+script) measures word search alone, without calling a model; `run 1 live`
 or `run 1 deep` also invokes the configured provider and can incur cost.
 Each run pins one published graph and keeps the case results local. Compare
 like readers, revisions, cases, guidance, and provider settings. A shortlist
-hit means the selector could have picked the note, not that it did. Failed
+hit means the selector saw the note's description, not that it picked it;
+notes outside it are shown by title. Failed
 calls and missing token receipts are not successful empty reads or measured
 zero tokens. Positive cases alone do not measure false positives on unrelated
 requests. The source tests use synthetic examples; do not commit a private

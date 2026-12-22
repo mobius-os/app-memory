@@ -194,12 +194,12 @@ def test_previous_summary_requires_same_graph_reader_and_replay(monkeypatch, sta
     assert ("previous_summary" in record) is comparable
 
 def test_shortlist_mode_measures_candidates_without_calling_a_selector(monkeypatch):
-  monkeypatch.setattr(memory_benchmark, "catalogue", lambda q, c: (
-    [SimpleNamespace(path="notes/route.md")], [SimpleNamespace(path="notes/title.md")], True,
-  ))
+  monkeypatch.setattr(memory_benchmark, "shortlist", lambda q, c: [
+    SimpleNamespace(path="notes/route.md"),
+  ])
   reader = memory_benchmark.READERS["shortlist"]
   result = reader("route", "c" * 40, {})
-  assert result.files == ("notes/route.md", "notes/title.md")
+  assert result.files == ("notes/route.md",)
   assert memory_benchmark._usage(result) == (0, 0, [])
 
 
@@ -285,6 +285,6 @@ def test_synthetic_replay_reports_same_and_cross_language_apart():
   summary = record["summary"]
   assert summary["same"]["cases"] == summary["cross"]["cases"] == 24
   assert summary["same"]["cost_usd"] == summary["cross"]["cost_usd"] == 0
-  # The selector is shown every note, so no lookup's target is out of its
-  # reach in either language; word search alone reached 0.04 cross-language.
-  assert summary["same"]["mean_recall"] == summary["cross"]["mean_recall"] == 1.0
+  # Word search finds a note only through shared words, so the cross-language
+  # half is where it falls short; the benchmark must keep that visible.
+  assert summary["cross"]["mean_recall"] < summary["same"]["mean_recall"]

@@ -738,17 +738,14 @@ def _live_exposure(audit: dict, path: str) -> str:
   """
   live = audit.get("live") if isinstance(audit.get("live"), dict) else {}
   if live.get("method") == "search_pick":
-    shown = next((
-      label for key, label in (
-        ("shortlisted", "shortlisted_not_selected"),
-        ("title_only", "title_not_selected"),
-      )
-      if any(
-        isinstance(item, dict) and item.get("path") == path
-        for item in live.get(key) or []
-      )
-    ), None)
-    if shown is None:
+    if any(
+      isinstance(item, dict) and item.get("path") == path
+      for item in live.get("shortlisted") or []
+    ):
+      shown = "shortlisted_not_selected"
+    elif path in (live.get("title_only") or []):
+      shown = "title_not_selected"
+    else:
       return "not_shortlisted"
     if live.get("source") == "lexical_fallback" or live.get("stop_reason") == "selector_unavailable":
       return "selector_unavailable"
@@ -1107,11 +1104,17 @@ def _host_selection_override(traversal: object, selected_paths: list[str]) -> bo
     return False
   paths_by_id = {
     item.get("id"): item.get("path")
-    for item in [*opened, *(title_only if isinstance(title_only, list) else [])]
+    for item in opened
     if isinstance(item, dict)
     and isinstance(item.get("id"), str)
     and isinstance(item.get("path"), str)
   }
+  # A note picked by title alone is named by its path; its id is the file name.
+  paths_by_id.update({
+    Path(path).stem: path
+    for path in (title_only if isinstance(title_only, list) else [])
+    if isinstance(path, str)
+  })
   model_paths = [paths_by_id[node_id] for node_id in chosen if node_id in paths_by_id]
   return list(dict.fromkeys(model_paths)) != list(dict.fromkeys(selected_paths))
 
@@ -2713,7 +2716,7 @@ Complete all four nightly duties in one coherent pass:
    `selector_unavailable` means the model selector did not make a usable
    choice and lexical fallback selected instead: do not infer that the model
    saw and rejected a shortlisted note, and do not coach it from that miss.
-   A note absent from the shortlist is still a search miss even during fallback.
+   A note that was not shown at all is still a search miss even during fallback.
    For `search_pick` (current) a full-text
    search over every note's title, description and body shortlisted
    `live.shortlisted`, and the selector chose from their titles and

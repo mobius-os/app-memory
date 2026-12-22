@@ -239,14 +239,14 @@ def test_pick_sees_unranked_notes_by_title_in_any_language(memory):
   assert "OTHER NOTES" in prompts[0] and "zubar | Stomatolog samo subotom" in prompts[0]
   assert search._answer(result).files == ("notes/zubar.md",)
   trace = result.trace()
-  assert trace["title_only"] == [{"id": item.id, "path": item.path} for item in others]
+  assert trace["title_only"] == [item.path for item in others]
   # A pick by title is the model's own, not one the host put in its place.
   assert memory_runner._host_selection_override(trace, ["notes/zubar.md"]) is False
   assert memory_runner._host_selection_override(trace, []) is True
 
 
 def test_titles_past_the_pick_bound_drop_lowest_ranked_first(memory, monkeypatch):
-  store, index, _search = memory
+  store, index, search = memory
   notes = {
     f"n{number:02d}": (f"Train note {number}" if number < 3 else f"Other {number}", "d", "b")
     for number in range(10)
@@ -261,3 +261,5 @@ def test_titles_past_the_pick_bound_drop_lowest_ranked_first(memory, monkeypatch
   assert not complete and len(others) == 3
   assert {"n00", "n01", "n02"} - {ranked[0].id} <= {item.id for item in others}
   assert [item.id for item in others] == sorted(item.id for item in others)
+  result = search.lookup("train", commit, text_call=lambda _prompt: '{"selected":["n00"]}')
+  assert result.discovery_complete is False
