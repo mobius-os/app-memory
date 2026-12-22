@@ -107,7 +107,7 @@ export function ActivityView({ store, graph, colorForNode, onOpenNode, onOpenSet
               <div>
                 <p>{problem}</p>
                 {onOpenSettings && noModelAvailable(run) && (
-                  <button type="button" onClick={onOpenSettings}>Choose background models</button>
+                  <button type="button" className="mg-action" onClick={onOpenSettings}>Choose background models</button>
                 )}
               </div>
             </div>
