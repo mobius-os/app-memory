@@ -722,6 +722,8 @@ def _live_exposure(audit: dict, path: str) -> str:
 
   - `shortlisted_not_selected`: the full-text shortlist surfaced it and the
     selector saw only its title and description, then passed it over.
+  - `title_not_selected`: outside the shortlist, so the selector saw only its
+    title, then passed it over.
   - `not_shortlisted`: not returned within the shortlist, so the selector
     never saw it: either its indexed text (title, description, cues, body)
     did not match the request, or it ranked below the shortlist's boundary.
@@ -736,15 +738,18 @@ def _live_exposure(audit: dict, path: str) -> str:
   """
   live = audit.get("live") if isinstance(audit.get("live"), dict) else {}
   if live.get("method") == "search_pick":
-    shortlisted = any(
+    if any(
       isinstance(item, dict) and item.get("path") == path
       for item in live.get("shortlisted") or []
-    )
-    if not shortlisted:
+    ):
+      shown = "shortlisted_not_selected"
+    elif path in (live.get("title_only") or []):
+      shown = "title_not_selected"
+    else:
       return "not_shortlisted"
     if live.get("source") == "lexical_fallback" or live.get("stop_reason") == "selector_unavailable":
       return "selector_unavailable"
-    return "shortlisted_not_selected"
+    return shown
   if any(
     isinstance(item, dict) and item.get("path") == path
     for item in live.get("opened") or []
@@ -816,7 +821,9 @@ def _audit_prompt_view(audit: dict) -> dict:
   live = value.get("live")
   if isinstance(live, dict) and live.get("method") == "search_pick":
     # The ordered paths preserve both note identity and rank. Keep the
-    # original trace intact for exposure classification and diagnostics.
+    # original trace intact for exposure classification and diagnostics;
+    # `missed_exposure` already says which misses were shown by title.
+    live.pop("title_only", None)
     live["shortlisted"] = [
       item["path"] for item in live.get("shortlisted", [])
       if isinstance(item, dict) and isinstance(item.get("path"), str)
@@ -927,6 +934,9 @@ def _audit_reads(
     live_opened = [
       item for item in traversal.get("opened") or [] if isinstance(item, dict)
     ] if isinstance(traversal.get("opened"), list) else []
+    # Older traces have no list here.
+    title_only = traversal.get("title_only")
+    live_titles = title_only if isinstance(title_only, list) else []
     live_frontier = [
       item for item in traversal.get("frontier_at_stop") or []
       if isinstance(item, dict)
@@ -961,7 +971,7 @@ def _audit_reads(
         ),
         # A search-pick trace's `opened` is the shortlist whose titles and
         # descriptions the selector saw; no body was read and no map opened.
-        **({"shortlisted": live_opened} if method == "search_pick" else {
+        **({"shortlisted": live_opened, "title_only": live_titles} if method == "search_pick" else {
           "opened": live_opened, "frontier_at_stop": live_frontier,
         }),
         "selected": candidate_files,
@@ -1083,6 +1093,7 @@ def _host_selection_override(traversal: object, selected_paths: list[str]) -> bo
     return False
   decisions = traversal.get("decisions")
   opened = traversal.get("opened")
+  title_only = traversal.get("title_only")
   if not isinstance(decisions, list) or not decisions:
     return False
   final = decisions[-1]
@@ -1098,6 +1109,12 @@ def _host_selection_override(traversal: object, selected_paths: list[str]) -> bo
     and isinstance(item.get("id"), str)
     and isinstance(item.get("path"), str)
   }
+  # A note picked by title alone is named by its path; its id is the file name.
+  paths_by_id.update({
+    Path(path).stem: path
+    for path in (title_only if isinstance(title_only, list) else [])
+    if isinstance(path, str)
+  })
   model_paths = [paths_by_id[node_id] for node_id in chosen if node_id in paths_by_id]
   return list(dict.fromkeys(model_paths)) != list(dict.fromkeys(selected_paths))
 
@@ -2699,11 +2716,12 @@ Complete all four nightly duties in one coherent pass:
    `selector_unavailable` means the model selector did not make a usable
    choice and lexical fallback selected instead: do not infer that the model
    saw and rejected a shortlisted note, and do not coach it from that miss.
-   A note absent from the shortlist is still a search miss even during fallback.
+   A note that was not shown at all is still a search miss even during fallback.
    For `search_pick` (current) a full-text
    search over every note's title, description and body shortlisted
    `live.shortlisted`, and the selector chose from their titles and
-   descriptions alone, reading no body and opening no map:
+   descriptions, plus every other note's title, reading no body and opening
+   no map:
    `shortlisted_not_selected` means the selector saw the title and
    description and passed it over because they did not signal relevance, so
    rewrite the description and cue; `not_shortlisted` means the note was
@@ -2713,7 +2731,9 @@ Complete all four nightly duties in one coherent pass:
    description, routing cues and body before rewriting. When the note never
    uses the words such requests use, put that vocabulary into its description
    or cue; when it does but ranked too low, make the description and cue
-   carry those distinctive words plainly. For an older `walk` trace:
+   carry those distinctive words plainly. `title_not_selected` is such a
+   miss where the selector still saw the note's title and passed it over:
+   also make the title say what the note decides. For an older `walk` trace:
    `listed_not_opened` means the reader saw the title and summary on an
    opened map and passed it over, so fix the description and cue;
    `opened_not_selected` means the body was read but its relevance was not

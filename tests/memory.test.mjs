@@ -185,8 +185,9 @@ test('manifest activates Memory only through a system prompt contribution', () =
   assert.equal('job_authority' in manifest.permissions, false)
   assert.equal(manifest.schedule.initialize_on_install, true)
   assert.equal(manifest.embeds_agent, false)
-  // A search result is only usable through read, so both load together.
-  for (const name of ['search', 'read']) {
+  // A search result is only usable through read, and agents skip saving a
+  // correction when they must first go and find the tool.
+  for (const name of ['search', 'read', 'remember']) {
     assert.equal(manifest.tools.find((tool) => tool.name === name).always_load, true)
   }
   for (const file of [
@@ -216,7 +217,7 @@ test('reader returns a bounded catalogue then verified pinned body pages', () =>
   })
   assert.match(corePrompt, /Memory's `read`\s+tool \(`memory_read`/)
   assert.match(reader, /ready_pointer\(\)/)
-  assert.match(reader, /candidates = shortlist\(commit, question\)/)
+  assert.match(reader, /ranked, others, titles_complete = catalogue\(commit, question\)/)
   assert.match(reader, /node_id in allowed and node_id not in ids/)
   assert.match(reader, /search shortlist, then one pick/)
   assert.match(reader, /MOBIUS_RUN_TOKEN/)

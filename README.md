@@ -38,7 +38,7 @@ On upgrade from the retired generation-directory format, Memory validates the co
 
 The repository is `shared/memory/repository`. Standard Git history is available for inspection. To roll the published graph back without rewriting history, run `python3 memory_store.py rollback <commit>` from the installed Memory source; this creates a new commit with the selected historical tree and atomically advances `.ready`. Consolidation also refuses to demote a surviving, specifically filed node into the generated Unfiled fallback.
 
-Installing Memory also contributes a small system-prompt fragment and graph skill. Möbius captures installed system-app fragments once when a chat starts; that immutable chat prompt activates an app-local, prompt-scoped reader. The chat agent states what prior context it needs; Memory ranks notes with a disposable, in-memory Unicode full-text index of the pinned commit, a read-only background agent picks the relevant ones from the top 200 by title and description, and the result comes back with verified markdown file pointers. The graph is never injected wholesale. Installing or uninstalling Memory changes future chats, while an already-started chat retains the prompt it began with. Uninstalling also removes Memory's schedule while preserving the owner's shared Git repository for recovery/reinstall. The deterministic graph indexer and Git publisher are app-owned.
+Installing Memory also contributes a small system-prompt fragment and graph skill. Möbius captures installed system-app fragments once when a chat starts; that immutable chat prompt activates an app-local, prompt-scoped reader. The chat agent states what prior context it needs; Memory ranks notes with a disposable, in-memory Unicode full-text index of the pinned commit, a read-only background agent picks the relevant ones from the top 200 by title and description and every other note by title, and the result comes back with verified markdown file pointers. The graph is never injected wholesale. Installing or uninstalling Memory changes future chats, while an already-started chat retains the prompt it began with. Uninstalling also removes Memory's schedule while preserving the owner's shared Git repository for recovery/reinstall. The deterministic graph indexer and Git publisher are app-owned.
 
 ### Recall performance
 
@@ -77,15 +77,47 @@ writer isolation, and access boundaries before it could supply candidates.
 
 **Reproducing the comparison.** `python3 memory_benchmark.py freeze` saves
 a private set of audited positive cases. `run 1 shortlist` (with the same
-script) measures candidate coverage without calling a model; `run 1 live`
+script) measures word search alone, without calling a model; `run 1 live`
 or `run 1 deep` also invokes the configured provider and can incur cost.
 Each run pins one published graph and keeps the case results local. Compare
 like readers, revisions, cases, guidance, and provider settings. A shortlist
-hit means the selector could have picked the note, not that it did. Failed
+hit means the selector saw the note's description, not that it picked it;
+notes outside it are shown by title. Failed
 calls and missing token receipts are not successful empty reads or measured
 zero tokens. Positive cases alone do not measure false positives on unrelated
 requests. The source tests use synthetic examples; do not commit a private
 replay set, note text, or run receipts.
+
+Set `MEMORY_BENCHMARK_DIR` to keep the replay set and runs out of the live
+state. The nightly writer rewrites the description and cue of a note a lookup
+missed, so on today's graph most past shortlist misses no longer reproduce;
+`run 4 live recorded` replays each lookup at the commit it read. Every case
+has a stable `dev`/`test` half (tune on one, report the other), and the
+summary scores the notes the audit confirmed live recall lost
+(`previously_missed_found`) apart from those it already returned, plus
+provider-reported list-price cost. `synthetic [shortlist|live]` replays
+invented English and Bosnian notes and lookups
+(`tests/fixtures/multilingual-recall.json`) in a throwaway graph and reports
+same-language and cross-language lookups separately. On it the word-search
+shortlist finds 0.71 of same-language and 0.04 of cross-language targets.
+
+**Titles beyond the shortlist (2026-12).** Of 55 notes that 37 audited
+lookups missed because the shortlist never surfaced them, 51 shared only
+words like "and" with the request. Showing the pick every other reachable
+note's title, after the unchanged top 200, was replayed at each lookup's
+recorded commit on 30 held-out lookups, twice per arm, and every pooled pick
+was labelled blind (request plus full note, method hidden). Against today's
+shortlist alone: judged recall 0.83-0.84 vs 0.71-0.74 (paired mean +0.106,
+95% interval +0.06 to +0.15), already-returned notes kept 0.86-0.88 vs
+0.83-0.86, confirmed misses found 29/41 vs 12-14/41, judged precision
+0.80-0.81 vs 0.84 (paired -0.038, interval -0.076 to +0.001), 1.8 more picks
+per lookup, about 45% more list-price cost and 1 s more. The judge agreed
+with the audit on 82% of its needed notes but on only 10 of 19 overreach
+notes. On the synthetic English/Bosnian set recall went from 0.71 to 1.0
+same-language and 0.04 to 1.0 cross-language. Titles take about 180
+characters each, so every note fits the pick's bound until roughly 1,080
+notes; past that the lowest-ranked titles are left out first and discovery
+is marked partial.
 
 ## License
 

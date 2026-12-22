@@ -75,6 +75,39 @@ def shortlist(
   return _rank(_documents(commit), [question], limit)
 
 
+def catalogue(
+  commit: str, question: str, limit: int = SHORTLIST_SIZE,
+) -> tuple[list[Candidate], list[Candidate], bool]:
+  """The ranked shortlist, every other reachable note by title, and whether
+  every note made it in.
+
+  Word search ranks a note only by words it shares with the request, so the
+  pick also sees the titles of the notes outside the shortlist: one phrased
+  differently, or written in another language, can still be chosen. The
+  titles come in id order, all of them while they fit the pick's context
+  bound; past it the lowest-ranked titles are left out first.
+  """
+  documents = _documents(commit)
+  ordered = _rank(documents, [question], len(documents))
+  ranked = ordered[:limit]
+  seen = {item.id for item in ordered}
+  rest = [*ordered[limit:], *(
+    Candidate(node_id, item.path, item.title, "")
+    for node_id, item in sorted(documents.items()) if node_id not in seen
+  )]
+  others, used = [], 0
+  for item in rest:
+    used += len(item.id) + len(item.title) + 4
+    if used > _MAX_PICK_CONTEXT_CHARS:
+      break
+    others.append(Candidate(item.id, item.path, item.title, ""))
+  return ranked, sorted(others, key=lambda item: item.id), len(others) == len(rest)
+
+
+def format_titles(candidates: list[Candidate]) -> str:
+  return "\n".join(f"{item.id} | {item.title}" for item in candidates)
+
+
 def shortlist_worktree(
   root: Path, facts: list[str], limit: int = SHORTLIST_SIZE,
 ) -> list[Candidate]:
