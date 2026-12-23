@@ -888,9 +888,11 @@ test('a late old revision cannot evict a newer offline graph revision', async ()
 
 test('detaching a retired subscription prevents its late response from replacing the current revision', async () => {
   const records = new Map()
+  let resolveCurrent
+  const currentSaved = new Promise((resolve) => { resolveCurrent = resolve })
   const runtimeStorage = {
     async get(path) { return records.get(path) ?? null },
-    async set(path, value) { records.set(path, value); return { synced: true } },
+    async set(path, value) { records.set(path, value); resolveCurrent(); return { synced: true } },
   }
   let online = true
   let releaseOld
@@ -917,12 +919,8 @@ test('detaching a retired subscription prevents its late response from replacing
   const detachOld = store.subscribe('graph.json', () => {}, { revision: oldRevision })
   await oldStarted
   detachOld()
-  let resolveCurrent
-  const currentDelivered = new Promise((resolve) => { resolveCurrent = resolve })
-  const detachCurrent = store.subscribe('graph.json', ({ present }) => {
-    if (present) resolveCurrent()
-  }, { revision: newRevision })
-  await currentDelivered
+  const detachCurrent = store.subscribe('graph.json', () => {}, { revision: newRevision })
+  await currentSaved
   releaseOld()
   await new Promise((resolve) => setTimeout(resolve, 20))
   detachCurrent()
