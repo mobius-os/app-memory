@@ -87,6 +87,10 @@ export function makeSharedMemoryStore({
   authoritativeVersionedReads = false,
   cacheName = 'mobius-memory-shared-v1',
   pollMs = 4000,
+  // A subscription polls one read at a time, so each read of a mutable file
+  // must end even if its connection never does. Those files are small: a read
+  // that takes this long has stalled, and a new request is likelier to answer.
+  refreshTimeoutMs = 15000,
   // How long a background revalidation must stay in flight before the
   // "merging…" indicator is surfaced. A read against local shared storage
   // normally resolves in a few ms, so raising the indicator for that split
@@ -325,25 +329,35 @@ export function makeSharedMemoryStore({
   }
 
   // One network read. Returns { present, body } on a definitive answer (200 or
-  // 404) and writes it through to the cache; throws on transient failure
-  // (offline / 5xx) so the caller can fall back to the cached value.
-  async function fetchThrough(path, opts = {}, claimedOwner = null) {
+  // 404); throws on transient failure (offline / 5xx) so the caller can fall
+  // back to the cached value.
+  async function fetchLive(key, signal) {
     if (!doFetch) throw new Error('no fetch');
     const token = typeof getToken === 'function' ? await getToken() : null;
     const headers = token ? { Authorization: 'Bearer ' + token } : {};
-    const key = url(path, opts);
-    const owner = claimedOwner || claimCacheWrite(key);
-    const res = await doFetch(key, { headers });
-    if (res.status === 404) {
-      const entry = { body: null, present: false };
-      if (ownsCacheWrite(owner)) await (await cache()).write(key, entry, owner);
-      return entry;
-    }
+    const res = await doFetch(key, { headers, signal });
+    if (res.status === 404) return { body: null, present: false };
     if (!res.ok) throw new Error('HTTP ' + res.status);
-    const body = await res.text();
-    const entry = { body, present: true };
+    return { body: await res.text(), present: true };
+  }
+
+  async function saveToCache(key, entry, owner) {
     if (ownsCacheWrite(owner)) await (await cache()).write(key, entry, owner);
+  }
+
+  async function fetchThrough(path, opts = {}) {
+    const key = url(path, opts);
+    const owner = claimCacheWrite(key);
+    const entry = await fetchLive(key);
+    await saveToCache(key, entry, owner);
     return entry;
+  }
+
+  // A cache can open successfully but fail while reading an entry.
+  // Treat it as a miss so the live read can still answer.
+  async function readCached(key) {
+    try { return await (await cache()).read(key); }
+    catch { return null; }
   }
 
   // Read-through: cached value first (instant, offline), revalidated in the
@@ -353,7 +367,7 @@ export function makeSharedMemoryStore({
   // cached value already answered).
   async function read(path, opts = {}) {
     const key = url(path, opts);
-    const cached = await (await cache()).read(key);
+    const cached = await readCached(key);
     if (cached) {
       fetchThrough(path, opts).catch(() => {}); // revalidate; poller delivers fresh data
       return { ...cached, fromCache: true, error: null };
@@ -391,16 +405,54 @@ export function makeSharedMemoryStore({
   // routine polls resolve first and never flip it, so the indicator doesn't
   // flash on and off every pollMs while the owner is just reading a note.
   function subscribe(path, cb, opts = {}) {
+    const key = url(path, opts);
     const onRevalidate = typeof opts.onRevalidate === 'function' ? opts.onRevalidate : () => {};
     let alive = true;
-    let last; // last raw body delivered — repaint only on a real change
+    // Last raw body delivered — repaint only on a real change. Undefined until
+    // the cache or the network has answered.
+    let last;
     let timer = null;
-    let activeCacheOwner = null;
+    let cacheOwner = null;
+    let saving = false;
+    let activeRequest = null;
 
     function deliver(body, present, error) {
-      last = body;
+      // An initial error is not a confirmed absence (404 also has a null body).
+      last = error ? undefined : body;
       try { cb({ body, present, error: error || null }); }
       catch { /* a subscriber throwing must not kill the poller */ }
+    }
+
+    // Settles at the deadline or on unsubscribe even if the request never does;
+    // anything a cancelled request returns later is ignored.
+    function readLive() {
+      const request = new AbortController();
+      activeRequest = request;
+      // Pinned blobs can be large and hold up no poll, so they may take as long
+      // as the connection needs.
+      const deadline = opts.revision ? null : setTimeout(
+        () => request.abort(new Error('Memory took too long to respond.')),
+        refreshTimeoutMs,
+      );
+      return new Promise((resolve, reject) => {
+        request.signal.addEventListener('abort', () => reject(request.signal.reason));
+        fetchLive(key, request.signal).then(resolve, reject);
+      }).finally(() => clearTimeout(deadline));
+    }
+
+    // Nothing waits for the offline copy. While one save is unfinished, later
+    // reads neither start another nor claim the slot, which would void it; the
+    // first poll after it settles saves the current body.
+    async function refresh() {
+      if (!saving) cacheOwner = claimCacheWrite(key);
+      const entry = await readLive();
+      if (!saving) {
+        saving = true;
+        saveToCache(key, entry, cacheOwner)
+          .catch(() => { /* best-effort: the live read already answered */ })
+          .finally(() => { saving = false; });
+      }
+      return entry;
     }
 
     async function revalidate() {
@@ -415,10 +467,7 @@ export function makeSharedMemoryStore({
         ? setTimeout(() => { if (!settled) raise(); }, indicatorDelayMs)
         : (raise(), null);
       try {
-        const owner = claimCacheWrite(url(path, opts));
-        activeCacheOwner = owner;
-        const e = await fetchThrough(path, opts, owner);
-        if (activeCacheOwner === owner) activeCacheOwner = null;
+        const e = await refresh();
         if (alive && e.body !== last) deliver(e.body, e.present, null);
       } catch { /* transient: keep the last value, just clear the indicator */ }
       finally {
@@ -429,21 +478,20 @@ export function makeSharedMemoryStore({
     }
 
     async function init() {
-      const cached = await (await cache()).read(url(path, opts));
+      const cached = await readCached(key);
       if (!alive) return;
       if (cached) {
         // Cached value paints instantly (offline-capable); then revalidate so an
         // agent write since last open is merged in.
         deliver(cached.body, cached.present, null);
-        revalidate();
+        // schedule() runs when init settles. Do not let a timer overtake
+        // this first refresh and deliver an older body after a newer one.
+        if (alive) await revalidate();
       } else {
         // Nothing cached: the first read IS the revalidation.
         onRevalidate(true);
         try {
-          const owner = claimCacheWrite(url(path, opts));
-          activeCacheOwner = owner;
-          const e = await fetchThrough(path, opts, owner);
-          if (activeCacheOwner === owner) activeCacheOwner = null;
+          const e = await refresh();
           if (alive) deliver(e.body, e.present, null);
         } catch (e) {
           if (alive) deliver(null, false, e);
@@ -452,10 +500,11 @@ export function makeSharedMemoryStore({
     }
 
     function schedule() {
-      // Commit-addressed blobs are immutable and never poll. Mutable paths such
-      // as `.ready` and the usage ledger poll while visible; a pointer change
-      // remounts graph/note subscriptions with a different revision URL.
-      if (!alive || pollMs <= 0 || opts.revision) return;
+      // Commit-addressed blobs are immutable: they retry until answered, then
+      // never poll. Mutable paths such as `.ready` and the usage ledger poll
+      // while visible; a pointer change remounts graph/note subscriptions with
+      // a different revision URL.
+      if (!alive || pollMs <= 0 || (opts.revision && last !== undefined)) return;
       timer = setTimeout(async () => {
         if (isVisible()) await revalidate();
         schedule();
@@ -465,8 +514,8 @@ export function makeSharedMemoryStore({
     init().finally(schedule);
     return () => {
       alive = false;
-      if (activeCacheOwner) retireCacheWrite(activeCacheOwner);
-      activeCacheOwner = null;
+      activeRequest?.abort();
+      retireCacheWrite(cacheOwner);
       if (timer) clearTimeout(timer);
     };
   }
