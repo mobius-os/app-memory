@@ -118,6 +118,8 @@ class MemoryTextProviderTests(unittest.TestCase):
     self.assertLess(len(provider.CONFINED_SYSTEM_PROMPT), 400)
     self.assertNotIn("AGENT_TOKEN", captured["env"])
     self.assertNotIn("APP_TOKEN", captured["env"])
+    # A one-off prompt is never read back, so it does not pay to be cached.
+    self.assertEqual(captured["env"]["DISABLE_PROMPT_CACHING"], "1")
 
   def test_claude_caches_stable_prefix_as_its_own_one_hour_block(self):
     captured = {}
@@ -165,6 +167,7 @@ class MemoryTextProviderTests(unittest.TestCase):
     # TTL is pinned so the CLI's earlier system breakpoint stays one hour.
     for key, value in provider.CLAUDE_CACHE_ENV.items():
       self.assertEqual(captured["env"][key], value)
+    self.assertNotIn("DISABLE_PROMPT_CACHING", captured["env"])
 
   def test_codex_reads_the_stable_prefix_first_in_one_prompt(self):
     captured = {}
