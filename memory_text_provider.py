@@ -46,6 +46,10 @@ CLAUDE_CACHE_ENV = {
   "CLAUDE_CODE_PROMPT_CACHE_TTL": "1h",
   "CLAUDE_CODE_MESSAGES_PROMPT_CACHE_TTL": "5m",
 }
+# A call without a stable prefix (a live recall, a replay batch) is one of a
+# kind: nothing reads its cache back, so writing one only adds a quarter to its
+# input price.
+CLAUDE_UNCACHED_ENV = {"DISABLE_PROMPT_CACHING": "1"}
 STABLE_PREFIX_SEPARATOR = "\n\n"
 
 
@@ -346,7 +350,7 @@ def run_text(
       if key in ("PATH", "HOME", "LANG", "LC_ALL")
     }
     env["CLAUDE_CONFIG_DIR"] = _auth_dir("CLAUDE_CONFIG_DIR", "claude")
-    env.update(CLAUDE_CACHE_ENV)
+    env.update(CLAUDE_CACHE_ENV if stable_prefix else CLAUDE_UNCACHED_ENV)
     cmd = [executable, "-p", "--tools", ""]
     if stable_prefix:
       cmd += [
