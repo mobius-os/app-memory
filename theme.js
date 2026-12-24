@@ -436,7 +436,7 @@ export const CSS = `
   background: var(--surface);
   border: 1px solid var(--border);
 }
-.mg-act-cards li > svg { width: 16px; height: 16px; margin-top: 2px; color: var(--accent); flex-shrink: 0; }
+.mg-act-cards li > svg { width: 16px; height: 16px; margin-top: 2px; color: var(--muted); flex-shrink: 0; }
 .mg-act-cards p { margin: 0; color: var(--text); font-size: 14px; line-height: 1.5; }
 .mg-act-cards small { display: block; margin-top: 4px; color: var(--muted); font-size: 12px; }
 .mg-act-empty { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.5; max-width: 56ch; }
@@ -501,15 +501,15 @@ export const CSS = `
   font-size: 12px;
 }
 .mg-settings-callout { justify-content: space-between; gap: 12px; }
-.mg-settings-callout.is-error { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, var(--border)); }
+.mg-settings-callout.is-error { color: var(--danger-text, var(--danger)); border-color: color-mix(in srgb, var(--danger) 35%, var(--border)); }
 .mg-settings-foot {
   box-sizing: border-box; flex: none; min-height: 65px;
   display: flex; align-items: center; justify-content: flex-end; gap: 15px;
   padding: 12px 24px max(12px, env(safe-area-inset-bottom));
   border-top: 1px solid var(--border); background: var(--surface);
 }
-.mg-settings-message { margin-right: auto; color: var(--danger); font-size: 11.5px; font-weight: 620; }
-.mg-settings-message.is-ok { color: var(--green); }
+.mg-settings-message { margin-right: auto; color: var(--danger-text, var(--danger)); font-size: 12px; font-weight: 620; }
+.mg-settings-message.is-ok { color: var(--green-text, var(--green)); }
 .mg-action {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
   min-width: var(--card-action-min-width, 104px);
@@ -616,7 +616,7 @@ export const CSS = `
 .mobius-model-sheet__group-icon svg { width:15px; height:15px; }
 .mobius-model-sheet__group-hint { font-weight:400; }
 .mobius-model-sheet__row { display:flex; align-items:center; gap:12px; width:100%; padding:9px 10px; border:0; border-radius:9px; background:none; color:var(--text); font:inherit; text-align:left; cursor:pointer; }
-.mobius-model-sheet__row.is-selected { background:color-mix(in srgb,var(--accent) 10%,var(--surface)); }
+.mobius-model-sheet__row.is-selected { background:var(--sel-fill, var(--surface-2)); }
 .mobius-model-sheet__row:disabled { opacity:.45; cursor:not-allowed; }
 .mobius-model-sheet__row-icon { width:30px; height:30px; border-radius:8px; }
 .mobius-model-sheet__row-icon svg { width:16px; height:16px; }
@@ -627,8 +627,8 @@ export const CSS = `
 .mobius-model-sheet__check::after { content:''; position:absolute; left:5px; top:2px; width:5px; height:9px; border:1.5px solid var(--accent-fg); border-top:0; border-left:0; transform:rotate(45deg); }
 .mobius-model-sheet__empty { padding:16px 10px; color:var(--muted); font-size:13px; }
 @media (hover:hover) and (pointer:fine) {
-  .mobius-model-trigger:hover { border-color:var(--accent); }
-  .mobius-model-sheet__row:hover:not(:disabled) { background:color-mix(in srgb,var(--accent) 8%,var(--surface)); }
+  .mobius-model-trigger:hover { border-color:color-mix(in srgb, var(--text) 25%, var(--border)); }
+  .mobius-model-sheet__row:hover:not(:disabled):not(.is-selected) { background:var(--hover-wash, color-mix(in srgb, var(--text) 6%, transparent)); }
 }
 @media (min-width:620px) {
   .mobius-model-sheet__backdrop { align-items:center; padding:24px; }
@@ -724,8 +724,8 @@ export const CSS = `
 }
 @media (hover:hover) and (pointer:fine) {
   .mg-supporting-item > button:hover {
-    border-color:color-mix(in srgb,var(--accent) 55%,var(--border));
-    background:color-mix(in srgb,var(--accent) 7%,transparent);
+    border-color:color-mix(in srgb, var(--text) 25%, var(--border));
+    background:var(--hover-wash, color-mix(in srgb, var(--text) 6%, transparent));
   }
 }
 
@@ -782,9 +782,8 @@ export const CSS = `
 .mg-md pre code { background: none; padding: 0; border: none; }
 .mg-md blockquote {
   margin: 11px 0; padding: 10px 13px;
-  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--border));
   border-radius: 8px;
-  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  background: var(--surface-2, var(--surface));
   color: var(--muted);
 }
 .mg-md table { border-collapse: collapse; margin: 11px 0; font-size: 13px; width: 100%; }
@@ -805,7 +804,7 @@ export const CSS = `
   background: var(--surface);
   transition: border-color 160ms ease, box-shadow 160ms ease;
 }
-.mg-search:focus-within { border-color: var(--focus-edge, var(--accent)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+.mg-search:focus-within { border-color: var(--focus-edge, color-mix(in srgb, var(--text) 40%, var(--border))); box-shadow: 0 0 0 1px var(--focus-edge, color-mix(in srgb, var(--text) 40%, var(--border))); }
 .mg-search-icon { width: 18px; height: 18px; color: var(--muted); flex: none; }
 .mg-search input {
   flex: 1; min-width: 0; height: 100%; border: 0; outline: none; background: transparent;
@@ -861,7 +860,7 @@ export const CSS = `
   border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--border));
   background: color-mix(in srgb, var(--warning) 8%, var(--surface));
 }
-.mg-home-alert:hover { background: color-mix(in srgb, var(--warning) 12%, var(--surface)); }
+@media (hover: hover) { .mg-home-alert:hover { background: color-mix(in srgb, var(--warning) 12%, var(--surface)); } }
 .mg-home-alert-icon { width: 20px; height: 20px; color: var(--warning); flex: none; }
 .mg-home-alert-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .mg-home-alert-main strong { font-size: 14px; font-weight: 650; }
@@ -966,8 +965,8 @@ export const CSS = `
   padding: 0 10px 0 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg);
   color: var(--text); font: 650 13px var(--font); font-variant-numeric: tabular-nums; cursor: pointer; text-align: left;
 }
-.mg-picker-btn:hover { border-color: color-mix(in srgb, var(--text) 25%, var(--border)); }
-.mg-picker-btn[aria-expanded="true"] { border-color: var(--focus-edge, var(--accent)); }
+@media (hover: hover) { .mg-picker-btn:hover { border-color: color-mix(in srgb, var(--text) 25%, var(--border)); } }
+.mg-picker-btn[aria-expanded="true"] { border-color: var(--focus-edge, color-mix(in srgb, var(--text) 40%, var(--border))); }
 .mg-picker-btn svg { width: 16px; height: 16px; color: var(--muted); flex: none; }
 .mg-picker-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mg-picker-pop {
