@@ -919,12 +919,16 @@ export const CSS = `
 .mg-list-col { max-width: 1040px; margin: 0 auto; padding: 20px 24px 64px; }
 .mg-list-bar { position: sticky; top: 0; z-index: 2; display: flex; gap: 10px; align-items: center; padding: 12px 0; background: var(--bg); }
 .mg-search--compact { flex: 1; height: 42px; }
-.mg-seg { display: flex; flex: none; padding: 3px; gap: 2px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+/* Sort bubbles: they change the list below. The chosen one is filled with the
+   text colour; the row's padding keeps focus rings and touch areas unclipped. */
+.mg-seg { display: flex; flex: none; margin: -5px -4px; padding: 5px 4px; gap: 8px; }
 .mg-seg-btn {
-  height: 34px; padding: 0 12px; border: 0; border-radius: 7px; background: transparent;
-  color: var(--muted); font: 600 13px var(--font); cursor: pointer; white-space: nowrap;
+  position: relative; flex: none; height: 36px; padding: 0 14px; border: 1px solid var(--border); border-radius: 999px; background: transparent;
+  color: var(--muted); font: 600 14px var(--font); cursor: pointer; white-space: nowrap;
 }
-.mg-seg-btn.is-on { background: var(--sel-fill, var(--surface-2)); color: var(--text); }
+@media (any-pointer: coarse) { .mg-seg-btn::after { content: ''; position: absolute; inset: -5px 0; } }
+@media (hover: hover) { .mg-seg-btn:not(:disabled):hover { color: var(--text); } }
+.mg-seg-btn.is-on, .mg-seg-btn.is-on:not(:disabled):hover { border-color: var(--text); background: var(--text); color: var(--bg); }
 .mg-seg-btn:disabled { opacity: .45; cursor: default; }
 .mg-list-head {
   display: flex; align-items: center; gap: 14px; padding: 8px 10px 6px;
@@ -953,8 +957,9 @@ export const CSS = `
 @media (max-width: 760px) {
   .mg-list-col { padding: 8px 16px 56px; }
   .mg-list-bar { flex-direction: column; align-items: stretch; }
-  .mg-seg { overflow-x: auto; }
-  .mg-seg-btn { flex: 1; }
+  .mg-search--compact { flex: none; }
+  .mg-seg { overflow-x: auto; scrollbar-width: none; }
+  .mg-seg::-webkit-scrollbar { display: none; }
   .mg-lrow-topic, .mg-lrow-date, .mg-list-head .mg-lrow-topic, .mg-list-head .mg-lrow-date { display: none; }
 }
 
