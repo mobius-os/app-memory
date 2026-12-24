@@ -196,7 +196,8 @@
       "notes",
       "knowledge base",
       "agent context",
-      "memories"
+      "memories",
+      "background agents"
     ],
     "setup": {
       "required": true,
