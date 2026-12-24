@@ -82,8 +82,6 @@
     "ui/MemoryList.jsx",
     "ui/EmptyConstellation.jsx",
     "ui/ChatGlyph.jsx",
-    "ui/TextGlyph.jsx",
-    "ui/NetworkGlyph.jsx",
     "ui/BackgroundAgentList.jsx",
     "ui/SupportingChats.jsx",
     "ui/ActivityView.jsx",
