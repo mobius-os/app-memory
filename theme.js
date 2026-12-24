@@ -287,12 +287,12 @@ export const CSS = `
 .mg-settings-close svg { width: 18px; height: 18px; }
 .mg-settings-close svg, .mg-close svg { display: block; margin: auto; }
 .mg-settings-layout { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+/* Starts 8px early so the first label meets the content edge without clipping its focus ring; the hairline does not. */
 .mg-settings-nav {
-  flex: none; display: flex; gap: 6px; margin: 0 24px; overflow-x: auto; scrollbar-width: none;
-  box-shadow: inset 0 -1px 0 var(--border);
+  flex: none; display: flex; gap: 6px; margin: 0 24px 0 16px; overflow-x: auto; scrollbar-width: none;
+  background: linear-gradient(var(--border), var(--border)) 8px 100% / calc(100% - 8px) 1px no-repeat;
 }
 .mg-settings-nav::-webkit-scrollbar { display: none; }
-.mg-settings-nav-item:first-child { margin-left: -8px; }
 .mg-settings-content {
   flex: 1; min-width: 0; min-height: 0; overflow-y: auto;
   overscroll-behavior: contain; padding: 20px 24px 26px;
@@ -747,7 +747,7 @@ export const CSS = `
   .mg-settings-backdrop { padding: 0; place-items: stretch; }
   .mg-settings-deck { width: 100%; height: 100%; border: 0; border-radius: 0; box-shadow: none; }
   .mg-settings-head { padding: max(14px, env(safe-area-inset-top)) 16px 10px; }
-  .mg-settings-nav { margin-inline: 16px; }
+  .mg-settings-nav { margin-inline: 8px 16px; }
   .mg-settings-content { padding: 18px 16px 24px; }
   .mg-settings-section { gap: 16px; }
   .mg-settings-foot { min-height: 62px; padding: 8px 16px max(8px, env(safe-area-inset-bottom)); }
