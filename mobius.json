@@ -183,5 +183,40 @@
         ]
       }
     }
-  ]
+  ],
+  "store": {
+    "category": "productivity",
+    "tagline": "A private knowledge graph for your agent.",
+    "description": "Build and retrieve an optional graph of durable facts without injecting it into every chat.",
+    "keywords": [
+      "memory graph",
+      "memory maintenance",
+      "on-demand recall",
+      "scheduled consolidation",
+      "notes",
+      "knowledge base",
+      "agent context",
+      "memories",
+      "background agents"
+    ],
+    "setup": {
+      "required": true,
+      "scope": "system",
+      "section": "background-agents",
+      "label": "Background agent",
+      "description": "Connect at least one AI provider and set a primary/fallback background model in Möbius Settings so Memory can run its scheduled consolidation.",
+      "fields": [
+        "provider",
+        "model",
+        "fallback"
+      ]
+    },
+    "screenshots": [
+      {
+        "src": "static/store/memory-screen.webp",
+        "alt": "Memory app showing a map of made-up notes grouped by topic",
+        "label": "See what your agent remembers, grouped by topic."
+      }
+    ]
+  }
 }
