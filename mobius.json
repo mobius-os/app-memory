@@ -195,7 +195,8 @@
       "scheduled consolidation",
       "notes",
       "knowledge base",
-      "agent context"
+      "agent context",
+      "memories"
     ],
     "setup": {
       "required": true,
