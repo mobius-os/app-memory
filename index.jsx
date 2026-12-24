@@ -46,8 +46,6 @@ import { Picker } from './ui/Picker.jsx'
 import { buildTopics, relatedMemories } from './ui/overview.js'
 import { EmptyConstellation } from './ui/EmptyConstellation.jsx'
 import { ChatGlyph } from './ui/ChatGlyph.jsx'
-import { TextGlyph } from './ui/TextGlyph.jsx'
-import { NetworkGlyph } from './ui/NetworkGlyph.jsx'
 import { ModelPicker } from './ui/ModelPicker.jsx'
 import { ActivityView } from './ui/ActivityView.jsx'
 import { BackgroundAgentList } from './ui/BackgroundAgentList.jsx'
@@ -65,7 +63,7 @@ function Time24Field({ value, onChange }) {
   const [hour = '00', minute = '00'] = String(value || '').split(':')
   return (
     <div className="mg-time24" role="group" aria-labelledby="mg-run-time-label">
-      <Picker value={hour} options={HOUR_OPTIONS} label="Hour, 24-hour clock" onChange={(next) => onChange(`${next}:${minute}`)} />
+      <Picker id="mg-run-time-hour" value={hour} options={HOUR_OPTIONS} label="Hour, 24-hour clock" onChange={(next) => onChange(`${next}:${minute}`)} />
       <span aria-hidden="true">:</span>
       <Picker value={minute} options={MINUTE_OPTIONS} label="Minute" onChange={(next) => onChange(`${hour}:${next}`)} />
     </div>
@@ -1373,7 +1371,7 @@ export default function App({ appId, token }) {
                     ) : (
                       <div className="mg-schedule-card">
                         <div className="mg-schedule-field">
-                          <span id="mg-run-time-label">Run time</span>
+                          <label id="mg-run-time-label" htmlFor="mg-run-time-hour">Run time</label>
                           <Time24Field
                             value={scheduleTime}
                             onChange={(value) => {
@@ -1385,8 +1383,9 @@ export default function App({ appId, token }) {
                         </div>
                         {scheduleTzSupported && (
                           <div className="mg-schedule-field">
-                            <span>Time zone</span>
+                            <label htmlFor="mg-tz-picker-btn">Time zone</label>
                             <Picker
+                              id="mg-tz-picker-btn"
                               className="mg-tz-picker"
                               label="Time zone"
                               searchable
@@ -1734,7 +1733,7 @@ export default function App({ appId, token }) {
                     aria-label="Show note text"
                     title="Note text"
                   >
-                    <TextGlyph />
+                    Note
                   </button>
                   <button
                     id="mg-tab-graph"
@@ -1750,7 +1749,7 @@ export default function App({ appId, token }) {
                     aria-label="Show local graph"
                     title="Local graph"
                   >
-                    <NetworkGlyph />
+                    Graph
                   </button>
                 </div>
                 <button

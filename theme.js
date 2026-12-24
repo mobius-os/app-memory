@@ -66,41 +66,54 @@ export const CSS = `
 
 .mg-app-header {
   display:grid; grid-template-columns:1fr auto 1fr; align-items:center;
-  flex:none; background:var(--bg); border-bottom:1px solid var(--border);
-  padding:max(4px,var(--mobius-safe-top,0px)) max(10px,var(--mobius-safe-right,0px)) 4px max(14px,var(--mobius-safe-left,0px));
+  flex:none; background:var(--bg); box-shadow:inset 0 -1px 0 var(--border);
+  padding:max(4px,var(--mobius-safe-top,0px)) max(10px,var(--mobius-safe-right,0px)) 0 max(14px,var(--mobius-safe-left,0px));
 }
 .mg-brand, .mg-view-toggle, .mg-header-right { display:flex; align-items:center; }
 .mg-brand { justify-self:start; gap:7px; }
 .mg-brand h1 { margin:0; font-size:15px; font-weight:600; letter-spacing:-.02em; }
 .mg-header-right { justify-self:end; }
-.mg-header-right button, .mg-tgl, .mg-tab, .mg-reader-tools .mg-close {
+.mg-header-right button, .mg-reader-tools .mg-close {
   min-height:44px; min-width:44px; display:grid; place-items:center; cursor:pointer;
   background:transparent; color:var(--muted); border:0; padding:0;
   position:relative; isolation:isolate; border-radius:8px;
 }
-.mg-tgl { padding:0 13px; font:500 13px var(--font); }
 .mg-header-right svg, .mg-reader-tools svg { width:18px; height:18px; }
-.mg-header-right button::before, .mg-tgl::before, .mg-tab::before, .mg-reader-tools .mg-close::before {
+.mg-header-right button::before, .mg-reader-tools .mg-close::before {
   content:""; position:absolute; inset:6px; border-radius:7px; z-index:-1;
 }
-.mg-tgl::before { inset-inline:2px; }
-.mg-tgl[aria-pressed=true], .mg-header-right [aria-expanded=true], .mg-tab[aria-selected=true] {
-  color:var(--text); font-weight:600;
-}
-.mg-tgl[aria-pressed=true]::before, .mg-header-right [aria-expanded=true]::before, .mg-tab[aria-selected=true]::before {
-  background:var(--sel-fill,var(--surface-2));
-}
+.mg-header-right [aria-expanded=true] { color:var(--text); font-weight:600; }
+.mg-header-right [aria-expanded=true]::before { background:var(--sel-fill,var(--surface-2)); }
 @media (hover:hover) {
-  .mg-header-right button:hover, .mg-tgl:hover, .mg-tab:hover, .mg-reader-tools .mg-close:hover { color:var(--text); }
-  .mg-header-right button:not([aria-expanded=true]):hover::before, .mg-tgl[aria-pressed=false]:hover::before,
-  .mg-tab[aria-selected=false]:hover::before, .mg-reader-tools .mg-close:hover::before {
+  .mg-header-right button:hover, .mg-reader-tools .mg-close:hover { color:var(--text); }
+  .mg-header-right button:not([aria-expanded=true]):hover::before, .mg-reader-tools .mg-close:hover::before {
     background:var(--hover-wash,var(--surface-2));
   }
 }
+/* Views, note/graph and settings sections share News's tabs: plain text on
+   a hairline, the selected one underlined in the text colour. Weight never
+   changes, so switching moves nothing. */
+.mg-view-toggle { align-self:stretch; gap:6px; overflow-x:auto; scrollbar-width:none; }
+.mg-view-toggle::-webkit-scrollbar { display:none; }
+.mg-tgl, .mg-tab, .mg-settings-nav-item {
+  position:relative; flex:none; min-height:48px; padding:0 8px; border:0; border-radius:0;
+  background:transparent; color:var(--muted); font:600 14px var(--font); white-space:nowrap;
+  cursor:pointer; transition:color .15s; touch-action:manipulation; user-select:none;
+}
+.mg-tgl::after, .mg-tab::after, .mg-settings-nav-item::after {
+  content:''; position:absolute; left:8px; right:8px; bottom:0; z-index:1;
+  height:2px; border-radius:2px 2px 0 0;
+}
+.mg-tgl[aria-pressed=true], .mg-tab[aria-selected=true], .mg-settings-nav-item.is-active { color:var(--text); }
+.mg-tgl[aria-pressed=true]::after, .mg-tab[aria-selected=true]::after, .mg-settings-nav-item.is-active::after { background:var(--text); }
+.mg-tgl:focus-visible, .mg-tab:focus-visible, .mg-settings-nav-item:focus-visible { outline-offset:-4px; border-radius:8px; }
+@media (hover:hover) {
+  .mg-tgl:hover, .mg-tab:hover, .mg-settings-nav-item:hover { color:var(--text); }
+}
+@media (prefers-reduced-motion:reduce) { .mg-tgl, .mg-tab, .mg-settings-nav-item { transition:none; } }
 @media (max-width:620px) {
-  .mg-app-header { grid-template-columns:1fr auto; padding:var(--mobius-safe-top,0px) 10px 1px; }
-  .mg-view-toggle { grid-row:2; grid-column:1/-1; }
-  .mg-tgl { flex:1; padding:0 4px; }
+  .mg-app-header { grid-template-columns:1fr auto; padding:var(--mobius-safe-top,0px) 10px 0; }
+  .mg-view-toggle { grid-row:2; grid-column:1/-1; justify-self:stretch; margin-left:-8px; }
 }
 .mg-graph-canvas {
   display: block;
@@ -275,17 +288,11 @@ export const CSS = `
 .mg-settings-close svg, .mg-close svg { display: block; margin: auto; }
 .mg-settings-layout { display: flex; flex-direction: column; min-height: 0; flex: 1; }
 .mg-settings-nav {
-  flex: none; display: flex; gap: 2px; margin: 0 24px; padding: 2px;
-  border: 1px solid var(--border); border-radius: 10px; background: var(--bg);
+  flex: none; display: flex; gap: 6px; margin: 0 24px; overflow-x: auto; scrollbar-width: none;
+  box-shadow: inset 0 -1px 0 var(--border);
 }
-.mg-settings-nav-item {
-  flex: 1 1 0; min-width: 0; min-height: 44px; padding: 4px 8px;
-  border: 0; border-radius: 7px; background: transparent;
-  color: var(--muted); font: 600 13px var(--font); cursor: pointer;
-}
-.mg-settings-nav-item.is-active {
-  background: var(--sel-fill, var(--surface-2)); color: var(--text); font-weight: 650;
-}
+.mg-settings-nav::-webkit-scrollbar { display: none; }
+.mg-settings-nav-item:first-child { margin-left: -8px; }
 .mg-settings-content {
   flex: 1; min-width: 0; min-height: 0; overflow-y: auto;
   overscroll-behavior: contain; padding: 20px 24px 26px;
@@ -475,19 +482,22 @@ export const CSS = `
 .mg-section-intro p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
 .mg-schedule-card {
   display: flex;
-  align-items: end;
-  flex-wrap: wrap;
-  gap: 14px;
-  padding-top: 16px;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 12px;
   border-top: 1px solid var(--border);
 }
-.mg-schedule-field { display: grid; gap: 6px; min-width: 0; }
-.mg-schedule-field > label, .mg-schedule-field > span { color: var(--text); font-size: 13px; font-weight: 650; }
+/* Label at the left, picker at the right of one row; the label opens the picker. */
+.mg-schedule-field {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  min-width: 0; min-height: 44px;
+}
+.mg-schedule-field > label { flex: none; color: var(--text); font-size: 13px; font-weight: 650; cursor: pointer; }
 .mg-schedule-footnote {
   flex-basis: 100%; color: var(--muted); font-size: 12px; line-height: 1.5; margin: 0;
 }
 .mg-time24 { display: inline-flex; align-items: center; gap: 7px; font-variant-numeric: tabular-nums; }
-.mg-time24 .mg-picker { width: 76px; }
+.mg-time24 .mg-picker { width: 72px; }
 .mg-settings-loading,
 .mg-settings-callout {
   min-height: 76px;
@@ -511,13 +521,14 @@ export const CSS = `
 .mg-settings-message { margin-right: auto; color: var(--danger-text, var(--danger)); font-size: 12px; font-weight: 620; }
 .mg-settings-message.is-ok { color: var(--green-text, var(--green)); }
 .mg-action {
-  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-  min-width: var(--card-action-min-width, 104px);
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  width: fit-content; min-width: var(--card-action-min-width, 104px);
   min-height: var(--card-action-height, 36px);
-  padding: 4px var(--card-action-pad, 16px);
-  border: 1px solid var(--border); border-radius: var(--card-action-radius, 9px);
-  background: var(--surface-2); color: var(--text);
-  font: 600 var(--card-action-font, 14px)/1.2 var(--font);
+  padding: 0 var(--card-action-pad, 16px);
+  border: 1px solid var(--btn-edge, color-mix(in srgb, var(--text) 12%, transparent));
+  border-radius: var(--card-action-radius, 9px);
+  background: var(--btn-fill, var(--surface-2)); color: var(--text);
+  font: 600 var(--card-action-font, 14px)/1.2 var(--font); white-space: nowrap;
   cursor: pointer; touch-action: manipulation;
   transition: background .15s, opacity .15s;
 }
@@ -525,12 +536,13 @@ export const CSS = `
 .mg-action:not(:disabled):active { opacity: .8; }
 .mg-action:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (hover: hover) {
-  .mg-settings-close:hover, .mg-settings-nav-item:not(.is-active):hover {
+  .mg-settings-close:hover {
     color: var(--text); background: var(--surface-2);
   }
-  .mg-action:not(:disabled):hover { background: color-mix(in srgb, var(--text) 12%, var(--surface-2)); }
+  .mg-action:not(:disabled):hover { background: var(--btn-fill-hover, color-mix(in srgb, var(--text) 12%, var(--surface-2))); }
 }
-@media (any-pointer: coarse) { .mg-action { min-height: max(44px, var(--card-action-height, 36px)); } }
+/* 36px buttons keep a 44px touch target without growing. */
+@media (any-pointer: coarse) { .mg-action::after, .mg-supporting-item > button::after { content: ''; position: absolute; inset: -5px 0; } }
 @media (prefers-reduced-motion: reduce) { .mg-action { transition: none; } }
 .mobius-agent-priority-list { display:flex; flex-direction:column; gap:6px; position:relative; }
 .mobius-agent-priority-row {
@@ -715,9 +727,10 @@ export const CSS = `
 }
 .mg-supporting-main > span { color:var(--muted); font-size:10.75px; line-height:1.4; }
 .mg-supporting-item > button {
-  flex:0 0 auto; min-height:44px; padding:0 11px; border:1px solid var(--border);
-  border-radius:9px; background:transparent; color:var(--text); cursor:pointer;
-  font:600 11.5px/1 var(--font); transition:border-color .15s ease, background .15s ease;
+  position:relative; flex:0 0 auto; min-height:var(--card-action-height, 36px); padding:0 var(--card-action-pad, 16px);
+  border:1px solid var(--border); border-radius:var(--card-action-radius, 9px); background:transparent; color:var(--text);
+  cursor:pointer; font:600 var(--card-action-font, 14px)/1.2 var(--font); white-space:nowrap;
+  transition:border-color .15s ease, background .15s ease;
 }
 .mg-supporting-item > button:focus-visible {
   outline:2px solid var(--accent); outline-offset:2px;
@@ -737,9 +750,6 @@ export const CSS = `
   .mg-settings-nav { margin-inline: 16px; }
   .mg-settings-content { padding: 18px 16px 24px; }
   .mg-settings-section { gap: 16px; }
-  .mg-schedule-field { width: 100%; }
-  .mg-schedule-field .mg-tz-picker { width: 100%; }
-  .mg-time24 .mg-picker { width: auto; flex: 1; }
   .mg-settings-foot { min-height: 62px; padding: 8px 16px max(8px, env(safe-area-inset-bottom)); }
   .mg-scrim { display: none; }
   .mg-panel {
@@ -959,11 +969,12 @@ export const CSS = `
 
 /* ---- Picker (replaces native select) ------------------------------------ */
 .mg-picker { position: relative; }
-.mg-tz-picker { width: 240px; max-width: 100%; }
+.mg-tz-picker { min-width: 0; max-width: min(280px, 100%); }
 .mg-picker-btn {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; height: 44px;
-  padding: 0 10px 0 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg);
-  color: var(--text); font: 650 13px var(--font); font-variant-numeric: tabular-nums; cursor: pointer; text-align: left;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%;
+  height: var(--card-action-height, 36px); padding: 0 8px 0 10px; border: 1px solid var(--border);
+  border-radius: var(--card-action-radius, 9px); background: var(--bg);
+  color: var(--text); font: 500 13px var(--font); font-variant-numeric: tabular-nums; cursor: pointer; text-align: left;
 }
 @media (hover: hover) { .mg-picker-btn:hover { border-color: color-mix(in srgb, var(--text) 25%, var(--border)); } }
 .mg-picker-btn[aria-expanded="true"] { border-color: var(--focus-edge, color-mix(in srgb, var(--text) 40%, var(--border))); }

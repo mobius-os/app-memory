@@ -121,7 +121,7 @@ test('save, retry and discuss share one neutral action style', () => {
   assert.match(source, /className="mg-action mg-settings-save"/)
   assert.match(source, /className="mg-action mg-discuss"/)
   const action = css.match(/\n\.mg-action \{([^}]*)\}/)?.[1] || ''
-  assert.match(action, /background: var\(--surface-2\); color: var\(--text\)/)
+  assert.match(action, /background: var\(--btn-fill, var\(--surface-2\)\); color: var\(--text\)/)
   assert.doesNotMatch(css, /\.mg-settings-save \{/)
   assert.doesNotMatch(source, /S\.discussBtn/)
 })

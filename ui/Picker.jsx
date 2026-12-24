@@ -12,6 +12,7 @@ export function Picker({
   searchable = false,
   className = '',
   width,
+  id,
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -70,6 +71,7 @@ export function Picker({
     <div ref={rootRef} className={`mg-picker ${className}`} style={width ? { width } : undefined}>
       <button
         ref={buttonRef}
+        id={id}
         type="button"
         className="mg-picker-btn"
         aria-haspopup="listbox"

@@ -68,20 +68,6 @@ export const S = {
   settingsActions: {
     display: 'flex', alignItems: 'center', gap: 8, marginLeft: 'auto',
   },
-  settingsGhostBtn: {
-    height: 44, borderRadius: 8, border: '1px solid var(--border)',
-    background: 'transparent', color: 'var(--muted)', cursor: 'pointer',
-    fontFamily: 'var(--font)', fontSize: 12.5, fontWeight: 650,
-    padding: '0 12px',
-  },
-  settingsSaveBtn: {
-    height: 44, borderRadius: 8, border: 'none', background: 'var(--accent-hover, var(--accent))',
-    color: 'var(--accent-fg)', cursor: 'pointer', fontFamily: 'var(--font)',
-    fontSize: 12.5, fontWeight: 700, padding: '0 14px',
-  },
-  settingsSaveBtnDisabled: {
-    opacity: 0.65, cursor: 'default',
-  },
   settingsError: {
     fontSize: 11.5, color: 'var(--danger)', fontWeight: 600,
   },
