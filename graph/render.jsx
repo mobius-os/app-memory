@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Expand, Minus } from '@openai/apps-sdk-ui/components/Icon'
-import { S } from '../constants.js'
+import { ErrorState, IconButton } from '@mobius/ui'
 import {
   clamp,
   cssVar,
@@ -1010,20 +1010,15 @@ export function MemoryGraphRenderer({
 
   if (failure) {
     return (
-      <div style={S.graphError} role="alert" aria-live="polite">
-        <div style={S.graphErrorTitle}>Graph unavailable</div>
-        <div style={S.graphErrorText}>
-          Switch to {local ? 'Text' : 'List'} to keep browsing, or
-          try laying out the graph again.
-        </div>
-        <button
-          type="button"
-          style={S.graphRetryBtn}
-          onClick={() => { setDrawError(null); setRetryKey((value) => value + 1); }}
-        >
-          Retry graph
-        </button>
-      </div>
+      <ErrorState
+        className="mg-center"
+        title="Graph unavailable"
+        retryLabel="Retry graph"
+        onRetry={() => { setDrawError(null); setRetryKey((value) => value + 1); }}
+      >
+        Switch to {local ? 'Note' : 'List'} to keep browsing, or
+        try laying out the graph again.
+      </ErrorState>
     );
   }
 
@@ -1034,7 +1029,6 @@ export function MemoryGraphRenderer({
     <>
       <canvas
         ref={canvasRef}
-        style={S.svgGraph}
         className="mg-graph-canvas"
         tabIndex={0}
         role="application"
@@ -1066,18 +1060,12 @@ export function MemoryGraphRenderer({
       <div className="mg-sr-only" aria-live="polite">{announce}</div>
       {/* Pinch and double-tap need gestures; these give one pointer a way back out. */}
       <div className="mg-graph-controls" role="group" aria-label="Graph zoom controls">
-        <button
-          type="button"
-          className="mg-graph-control"
-          aria-label="Zoom out"
-          title="Zoom out"
+        <IconButton
+          label="Zoom out"
+          icon={<Minus aria-hidden="true" />}
           onClick={() => zoomAt({ x: width / 2, y: height / 2 }, 1 / 1.35)}
-        >
-          <Minus aria-hidden="true" />
-        </button>
-        <button type="button" className="mg-graph-control" aria-label="Fit graph to view" title="Fit to view" onClick={resetView}>
-          <Expand aria-hidden="true" />
-        </button>
+        />
+        <IconButton label="Fit graph to view" title="Fit to view" icon={<Expand aria-hidden="true" />} onClick={resetView} />
       </div>
     </>
   );

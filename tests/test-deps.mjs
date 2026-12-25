@@ -50,6 +50,9 @@ export const frontendNodeModules = findFrontendNodeModules()
 // Möbius compiles mini-apps with Rolldown, so the tests bundle the same way.
 // Keeping the bundler behind one helper stops each test from re-encoding the
 // compiler's command line.
+// The platform compiler resolves @mobius/ui to the kit it ships.
+const kit = { '@mobius/ui': join(frontendNodeModules, '../public/mobius-ui.js') }
+
 export async function bundleModule({ entry, outfile, alias = {} }) {
   const requireFromFrontend = createRequire(join(frontendNodeModules, 'package.json'))
   const { rolldown } = await import(
@@ -60,7 +63,7 @@ export async function bundleModule({ entry, outfile, alias = {} }) {
     platform: 'node',
     tsconfig: false,
     transform: { jsx: 'react-jsx' },
-    resolve: { alias, modules: [frontendNodeModules, 'node_modules'] },
+    resolve: { alias: { ...kit, ...alias }, modules: [frontendNodeModules, 'node_modules'] },
   })
   // codeSplitting:false matches the shell compiler: index.jsx's dynamic
   // imports (marked, dompurify) are inlined into one module rather than
