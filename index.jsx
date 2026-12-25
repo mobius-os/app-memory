@@ -12,8 +12,26 @@
 // Only App lives here: it owns top-level graph/note state, persistence wiring,
 // shell navigation state, and mounts the graph, list, and note-panel UI.
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
-import { ArrowLeft, Compass, Search, SettingsCog, X } from '@openai/apps-sdk-ui/components/Icon'
-import { NOTE_BASE, PALETTE, S } from './constants.js'
+import { Chat, Compass, Search, SettingsCog, X } from '@openai/apps-sdk-ui/components/Icon'
+import {
+  Alert,
+  AppHeader,
+  AppIcon,
+  AppShell,
+  Badge,
+  Button,
+  EmptyState,
+  ErrorState,
+  IconButton,
+  LoadingState,
+  Section,
+  SegmentedControl,
+  Skeleton,
+  StatusIndicator,
+  Tab,
+  Tabs,
+} from '@mobius/ui'
+import { PALETTE } from './constants.js'
 import { CSS } from './theme.js'
 import { makeSharedMemoryStore } from './storage.js'
 import { migrateAgentModels } from './model-selection.mjs'
@@ -40,12 +58,12 @@ import {
 } from './domain.js'
 import { MemoryGraphRenderer, preloadGraphLayoutCache } from './graph/render.jsx'
 import { MemoryList, sortMemoryNodes } from './ui/MemoryList.jsx'
-import { HomeView, NoteRow, SearchDrawer } from './ui/HomeView.jsx'
+import { HomeView, NoteList, NoteRow, SearchDrawer } from './ui/HomeView.jsx'
 import { openSearchEntry } from './ui/searchNav.js'
 import { Picker } from './ui/Picker.jsx'
 import { buildTopics, relatedMemories } from './ui/overview.js'
 import { EmptyConstellation } from './ui/EmptyConstellation.jsx'
-import { ChatGlyph } from './ui/ChatGlyph.jsx'
+import { BackLink, ScreenHead, usePhone } from './ui/ScreenHead.jsx'
 import { ModelPicker } from './ui/ModelPicker.jsx'
 import { ActivityView } from './ui/ActivityView.jsx'
 import { BackgroundAgentList } from './ui/BackgroundAgentList.jsx'
@@ -53,6 +71,13 @@ import { SupportingChats } from './ui/SupportingChats.jsx'
 import { agentSlotLabel, canReorderAgentSlots, reorderAgentSlots } from './ui/backgroundAgentOrder.js'
 
 export { makeSharedMemoryStore } from './storage.js'
+
+const VIEWS = [['graph', 'Graph'], ['home', 'Home'], ['list', 'List'], ['activity', 'Activity']]
+const SETTINGS_SECTIONS = [['schedule', 'Schedule'], ['agents', 'Background agents']]
+const DEPTHS = [1, 2, 3, 4].map((depth) => ({
+  value: String(depth),
+  label: <span title={`${depth} hop${depth === 1 ? '' : 's'}`}>{depth}</span>,
+}))
 
 const HOURS_24 = Array.from({ length: 24 }, (_, value) => String(value).padStart(2, '0'))
 const MINUTES_60 = Array.from({ length: 60 }, (_, value) => String(value).padStart(2, '0'))
@@ -197,24 +222,11 @@ export default function App({ appId, token }) {
   // Only the active tab's pane mounts, so the local graph does no hidden-pane
   // layout work. See the graph/text tab panes below.
   const [detailTab, setDetailTab] = useState('text');
-  const detailTabRefs = useRef([]);
   const [marked, setMarked] = useState(null);
   const [purify, setPurify] = useState(null); // DOMPurify — audited HTML sanitizer
   const selectDetailTab = (next) => {
     if (next === 'graph' && detailTab !== 'graph') window.mobius.signal('memory_local_graph_viewed');
     setDetailTab(next);
-  };
-  const onDetailTabKeyDown = (event, index) => {
-    const order = ['text', 'graph'];
-    let nextIndex = index;
-    if (event.key === 'ArrowRight') nextIndex = (index + 1) % order.length;
-    else if (event.key === 'ArrowLeft') nextIndex = (index - 1 + order.length) % order.length;
-    else if (event.key === 'Home') nextIndex = 0;
-    else if (event.key === 'End') nextIndex = order.length - 1;
-    else return;
-    event.preventDefault();
-    selectDetailTab(order[nextIndex]);
-    window.requestAnimationFrame(() => detailTabRefs.current[nextIndex]?.focus());
   };
   const searchInput = useRef(null);
   const searchNav = useRef(null);
@@ -252,6 +264,8 @@ export default function App({ appId, token }) {
   const panelRef = useRef(null);
   const panelCloseRef = useRef(null);
   const panelOpenerRef = useRef(null);
+  const phone = usePhone();
+  const rootRef = useRef(null);
   const settingsButtonRef = useRef(null);
   const settingsDialogRef = useRef(null);
   const settingsCloseRef = useRef(null);
@@ -296,6 +310,12 @@ export default function App({ appId, token }) {
     }),
     [token],
   );
+
+  // Holding the app's name still turns immersive mode on and off.
+  useEffect(() => {
+    const brand = rootRef.current?.querySelector('.m-app-header__lead');
+    if (brand) window.mobius.immersive?.holdToToggle(brand);
+  }, []);
 
   // Start reading the saved graph layout while graph.json loads, so the graph
   // opens on its finished layout instead of settling from scratch.
@@ -1244,54 +1264,50 @@ export default function App({ appId, token }) {
     slot.mode === 'system' ? inheritedAgentLabels[index] : agentLabels[index]
   ));
 
+  // A note opened from a chat, or covering a phone, is a screen of its own:
+  // its way out is a named link. The × stays wherever Back goes to another note.
+  const direct = detailPresentation === 'direct';
+  const covered = selected || direct;
+  const previousNote = previousNodeVisit.node;
+  const showWayOut = !previousNote && (phone || direct || searchOpen);
+  const showClose = Boolean(previousNote) || !(phone || direct);
+
   // ---------------------------------------------------------------- render ---
   return (
-    <div className="mg-root" style={S.root}>
-      <style>{CSS}</style>
-      <header
-        className="mg-app-header"
-        inert={selected || detailPresentation === 'direct' ? true : undefined}
-        aria-hidden={selected || detailPresentation === 'direct' ? 'true' : undefined}
-      >
-        <div className="mg-brand" ref={(el) => el && window.mobius.immersive && window.mobius.immersive.holdToToggle(el)}>
-          {/* The app's own glossy icon as the brand mark; falls back to the
-              accent dot if this install has no custom icon (the route 404s). */}
-          <img
-            src={`/api/apps/${appId}/icon?size=64`}
-            alt=""
-            width={28}
-            height={28}
-            style={S.brandIcon}
-            onError={(e) => {
-              e.currentTarget.style.display = 'none'
-              const dot = e.currentTarget.nextElementSibling
-              if (dot) dot.style.display = 'flex'
-            }}
-          />
-          <span style={{ ...S.brandDot, display: 'none' }}><span style={S.brandDotCore} /></span>
-          <h1>Memory</h1>
-        </div>
-        <div className="mg-view-toggle" role="group" aria-label="Memory view">
-          {['graph', 'home', 'list', 'activity'].map((key) => (
-            <button type="button" className="mg-tgl" key={key}
-              aria-pressed={view === key} onClick={() => selectView(key)}>
-              {key[0].toUpperCase() + key.slice(1)}
-            </button>
-          ))}
-        </div>
-        <div className="mg-header-right">
-          {status === 'ready' && (
-            <button type="button" onClick={startSearch} aria-label="Search memories" title="Search memories (/)">
-              <Search aria-hidden="true" />
-            </button>
+    <AppShell
+      ref={rootRef}
+      className="mg-root"
+      width="full"
+      bodyClassName="mg-body"
+      header={(
+        <AppHeader
+          className="mg-app-header"
+          title="Memory"
+          icon={<AppIcon name="Memory" src={`/api/apps/${appId}/icon?size=64`} size={34} />}
+          inert={covered ? true : undefined}
+          aria-hidden={covered ? 'true' : undefined}
+          actions={(
+            <>
+              {status === 'ready' && (
+                <IconButton label="Search memories" title="Search memories (/)" icon={<Search />} onClick={startSearch} />
+              )}
+              <IconButton
+                ref={settingsButtonRef}
+                label="Memory settings"
+                icon={<SettingsCog />}
+                aria-expanded={settingsOpen}
+                onClick={() => { setLegendOpen(false); setSettingsOpen((v) => !v); }}
+              />
+            </>
           )}
-          <button ref={settingsButtonRef} className="mg-settings-btn" type="button"
-            onClick={() => { setLegendOpen(false); setSettingsOpen((v) => !v); }}
-            aria-expanded={settingsOpen} aria-label="Memory settings" title="Memory settings">
-            <SettingsCog aria-hidden="true" />
-          </button>
-        </div>
-      </header>
+        >
+          <Tabs className="mg-tabs" label="Memory view" idPrefix="mg-view" value={view} onChange={selectView}>
+            {VIEWS.map(([key, label]) => <Tab key={key} value={key}>{label}</Tab>)}
+          </Tabs>
+        </AppHeader>
+      )}
+    >
+      <style>{CSS}</style>
 
       {settingsOpen && (
         <div
@@ -1307,67 +1323,30 @@ export default function App({ appId, token }) {
             aria-modal="true"
             aria-labelledby="mg-settings-title"
           >
-            <header className="mg-settings-head">
-              <div>
-                <h2 id="mg-settings-title">Memory settings</h2>
-                <p>Choose when Memory reviews and which background agents it uses.</p>
-              </div>
-              <button
-                ref={settingsCloseRef}
-                className="mg-settings-close"
-                type="button"
-                onClick={() => setSettingsOpen(false)}
-                aria-label="Close settings"
-              >
-                <X aria-hidden="true" />
-              </button>
-            </header>
+            <ScreenHead
+              phone={phone}
+              title="Memory settings"
+              titleId="mg-settings-title"
+              description="Choose when Memory reviews and which background agents it uses."
+              closeLabel="Close settings"
+              closeRef={settingsCloseRef}
+              onClose={() => setSettingsOpen(false)}
+            />
 
             <div className="mg-settings-layout">
-              <nav className="mg-settings-nav" role="tablist" aria-label="Memory settings sections">
-                {[
-                  ['schedule', 'Schedule'],
-                  ['agents', 'Background agents'],
-                ].map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    className={`mg-settings-nav-item${settingsSection === key ? ' is-active' : ''}`}
-                    onClick={() => setSettingsSection(key)}
-                    onKeyDown={(event) => {
-                      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-                      event.preventDefault();
-                      const next = event.key === 'Home' ? 'schedule' : event.key === 'End' ? 'agents'
-                        : key === 'schedule' ? 'agents' : 'schedule';
-                      setSettingsSection(next);
-                      document.getElementById(`mg-settings-tab-${next}`)?.focus({ preventScroll: true });
-                    }}
-                    id={`mg-settings-tab-${key}`}
-                    role="tab"
-                    tabIndex={settingsSection === key ? 0 : -1}
-                    aria-controls="mg-settings-panel"
-                    aria-selected={settingsSection === key}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </nav>
+              <Tabs className="mg-tabs mg-settings-nav" label="Memory settings sections" idPrefix="mg-settings"
+                value={settingsSection} onChange={setSettingsSection}>
+                {SETTINGS_SECTIONS.map(([key, label]) => <Tab key={key} value={key}>{label}</Tab>)}
+              </Tabs>
 
               <div key={settingsSection} className="mg-settings-content mg-scroll" role="tabpanel"
-                id="mg-settings-panel" aria-labelledby={`mg-settings-tab-${settingsSection}`} tabIndex={0}>
+                id={`mg-settings-panel-${settingsSection}`} aria-labelledby={`mg-settings-tab-${settingsSection}`} tabIndex={0}>
                 {settingsSection === 'schedule' && (
-                  <div className="mg-settings-section">
-                    <div className="mg-section-intro">
-                      <h3>Daily review</h3>
-                      <p>Memory reviews recent learning and recall quality once each day.</p>
-                    </div>
+                  <Section title="Daily review" description="Memory reviews recent learning and recall quality once each day.">
                     {scheduleStatus === 'idle' || scheduleStatus === 'loading' ? (
-                      <div className="mg-settings-loading">Loading schedule…</div>
+                      <LoadingState label="Loading schedule…" />
                     ) : scheduleStatus === 'error' ? (
-                      <div className="mg-settings-callout is-error">
-                        <span>{scheduleMessage}</span>
-                        <button type="button" className="mg-action" onClick={loadSchedule}>Retry</button>
-                      </div>
+                      <Alert tone="danger" actions={<Button size="sm" onClick={loadSchedule}>Retry</Button>}>{scheduleMessage}</Alert>
                     ) : (
                       <div className="mg-schedule-card">
                         <div className="mg-schedule-field">
@@ -1410,22 +1389,15 @@ export default function App({ appId, token }) {
                         )}
                       </div>
                     )}
-                  </div>
+                  </Section>
                 )}
 
                 {settingsSection === 'agents' && (
-                  <div className="mg-settings-section">
-                    <div className="mg-section-intro">
-                      <h3>Who runs the review</h3>
-                      <p>Tried in order. Drag to change priority; each row can follow Möbius Settings or use its own model.</p>
-                    </div>
+                  <Section title="Who runs the review" description="Tried in order. Drag to change priority; each row can follow Möbius Settings or use its own model.">
                     {agentStatus === 'idle' || agentStatus === 'loading' ? (
-                      <div className="mg-settings-loading">Loading background agents…</div>
+                      <LoadingState label="Loading background agents…" />
                     ) : agentStatus === 'error' ? (
-                      <div className="mg-settings-callout is-error">
-                        <span>{agentMessage}</span>
-                        <button type="button" className="mg-action" onClick={loadAgentSettings}>Retry</button>
-                      </div>
+                      <Alert tone="danger" actions={<Button size="sm" onClick={loadAgentSettings}>Retry</Button>}>{agentMessage}</Alert>
                     ) : (
                       <BackgroundAgentList
                         onMove={reorderAgents}
@@ -1473,7 +1445,7 @@ export default function App({ appId, token }) {
                         </div>
                       </BackgroundAgentList>
                     )}
-                  </div>
+                  </Section>
                 )}
               </div>
             </div>
@@ -1488,9 +1460,7 @@ export default function App({ appId, token }) {
                   ? scheduleMessage
                   : agentMessage}
               </span>
-              <button
-                className="mg-action mg-settings-save"
-                type="button"
+              <Button
                 onClick={settingsSection === 'schedule' ? saveSchedule : saveAgentSettings}
                 disabled={
                   settingsSection === 'schedule'
@@ -1501,48 +1471,40 @@ export default function App({ appId, token }) {
                 {(settingsSection === 'schedule' ? scheduleSaving : agentSaving)
                   ? 'Saving…'
                   : settingsSection === 'schedule' ? 'Save schedule' : 'Save settings'}
-              </button>
+              </Button>
             </footer>
           </section>
         </div>
       )}
 
-      <main
-        style={S.main}
-        inert={selected || detailPresentation === 'direct' ? true : undefined}
-        aria-hidden={selected || detailPresentation === 'direct' ? 'true' : undefined}
+      <div
+        className="mg-view"
+        role="tabpanel"
+        id={`mg-view-panel-${view}`}
+        aria-labelledby={`mg-view-tab-${view}`}
+        inert={covered ? true : undefined}
+        aria-hidden={covered ? 'true' : undefined}
       >
-        {status === 'loading' && (
-          <div style={S.center}>
-            <div className="mg-orbit"><span /><span /><span /></div>
-            <div style={S.centerText}>Opening Memory…</div>
-          </div>
-        )}
+        {status === 'loading' && <LoadingState className="mg-center" label="Opening Memory…" />}
 
         {status === 'error' && (
-          <div style={S.center}>
-            <div style={S.errIcon}>!</div>
-            <div style={S.centerTitle}>Couldn't load the graph</div>
-            <div style={S.centerText}>{errMsg}</div>
-          </div>
+          <ErrorState className="mg-center" title="Couldn't load the graph">{errMsg}</ErrorState>
         )}
 
         {status === 'empty' && (
-          <div style={S.center}>
+          <div className="mg-center mg-empty">
             <EmptyConstellation />
-            <div style={S.centerTitle}>Memory is just getting to know you</div>
-            <div style={S.centerText}>
+            <EmptyState icon={null} title="Memory is just getting to know you">
               As you chat, Möbius notes lasting facts about you and your work,
               and Memory files the useful ones here each day. Come back after
               a few conversations.
-            </div>
+            </EmptyState>
           </div>
         )}
 
         {status === 'ready' && view === 'graph' && (
           <div
             ref={wrapRef}
-            style={S.graphWrap}
             className="mg-graph"
             onPointerDownCapture={() => setGraphTouched(true)}
             onWheelCapture={() => setGraphTouched(true)}
@@ -1565,14 +1527,10 @@ export default function App({ appId, token }) {
                 focusNonce={topicFocus.nonce}
               />
             ) : (
-              <div style={S.center}>
-                <div className="mg-orbit"><span /><span /><span /></div>
-                <div style={S.centerText}>Laying out the graph…</div>
-              </div>
+              <LoadingState className="mg-center" label="Laying out the graph…" />
             )}
 
             <div
-              style={S.graphHint}
               className={`mg-graph-hint${graphTouched ? ' is-dismissed' : ''}`}
               aria-hidden={graphTouched ? 'true' : undefined}
             >
@@ -1588,38 +1546,38 @@ export default function App({ appId, token }) {
                 onKeyDown={(e) => {
                   if (e.key === 'Escape') { setLegendOpen(false); setHoverId(null); legendButton.current?.focus(); }
                 }}>
-                <button
-                  type="button"
+                <Button
                   ref={legendButton}
+                  variant="ghost"
+                  size="sm"
                   className="mg-legend-toggle"
+                  icon={<Compass aria-hidden="true" />}
                   onClick={() => setLegendOpen((open) => !open)}
                   aria-expanded={legendOpen}
                   aria-controls="mg-legend-body"
                 >
-                  <Compass aria-hidden="true" />
                   <span>{topicFocus.id ? (nodesById.get(topicFocus.id)?.title || 'Topic') : 'Topics'}</span>
                   {legendOpen && <span className="mg-legend-count">{topics.length}</span>}
-                </button>
+                </Button>
                 <div id="mg-legend-body" className="mg-legend-body mg-scroll">
                   {topicFocus.id && (
-                    <button type="button" style={S.legendRow} className="mg-legend-row mg-legend-clear" onClick={() => { focusTopic(null); legendButton.current?.focus(); }}>
+                    <button type="button" className="m-menu__row mg-legend-row" onClick={() => { focusTopic(null); legendButton.current?.focus(); }}>
                       <X aria-hidden="true" />
-                      <span style={S.legendLabel}>Show all topics</span>
+                      <span className="mg-legend-label">Show all topics</span>
                     </button>
                   )}
                   {topics.map((topic) => (
                     <button
                       type="button"
                       key={topic.id}
-                      style={S.legendRow}
-                      className={`mg-legend-row${topicFocus.id === topic.id ? ' is-active' : ''}`}
+                      className={`m-menu__row mg-legend-row${topicFocus.id === topic.id ? ' is-active' : ''}`}
                       aria-pressed={topicFocus.id === topic.id}
                       onMouseEnter={() => setHoverId(topic.id)}
                       onMouseLeave={() => setHoverId(null)}
                       onClick={() => { focusTopic(topicFocus.id === topic.id ? null : topic); legendButton.current?.focus(); }}
                     >
-                      <span style={{ ...S.legendSwatch, background: topicColor(topic.id) }} />
-                      <span style={S.legendLabel}>{topic.title}</span>
+                      <span className="mg-dot" style={{ background: topicColor(topic.id) }} aria-hidden="true" />
+                      <span className="mg-legend-label">{topic.title}</span>
                       <span className="mg-legend-n">{topic.count}</span>
                     </button>
                   ))}
@@ -1668,98 +1626,52 @@ export default function App({ appId, token }) {
             onOpenSettings={() => { setSettingsSection('agents'); setSettingsOpen(true); }}
           />
         )}
-      </main>
+      </div>
 
-      {detailPresentation === 'direct' && (pendingIntentId || intentError) && (
+      {direct && (pendingIntentId || intentError) && (
         <section className="mg-direct-pending" aria-live="polite" aria-label="Opening memory">
           {pendingIntentId ? (
-            <>
-              <div className="mg-orbit"><span /><span /><span /></div>
-              <div style={S.centerText}>Opening memory…</div>
-            </>
+            <LoadingState label="Opening memory…" />
           ) : (
-            <>
-              <div style={S.errIcon}>!</div>
-              <div style={S.centerTitle}>Memory unavailable</div>
-              <div style={S.centerText}>{intentError}</div>
-              <button type="button" className="mg-direct-back" onClick={closePanel}>
-                Back to Memory
-              </button>
-            </>
+            <ErrorState title="Memory unavailable" actions={<Button onClick={closePanel}>Back to Memory</Button>}>
+              {intentError}
+            </ErrorState>
           )}
         </section>
       )}
 
       {searchOpen && status === 'ready' && (
-        <SearchDrawer covered={Boolean(selected)} onDismiss={dismissSearch} graph={graph}
+        <SearchDrawer phone={phone} covered={Boolean(selected)} onDismiss={dismissSearch} graph={graph}
           usageCounts={usageCounts} colorForNode={colorForNode} onOpenNode={openPanel} />
       )}
 
       {/* ----------------------------------------------------- note panel --- */}
       {selected && !pendingIntentId && !intentError && (
         <>
-          {detailPresentation !== 'direct' && (
-            <div style={S.scrim} className="mg-scrim" onClick={closePanel} role="presentation" aria-hidden="true" />
+          {!direct && (
+            <div className="mg-scrim" onClick={closePanel} role="presentation" aria-hidden="true" />
           )}
           <aside
             ref={panelRef}
-            style={S.panel}
-            className={`mg-panel${detailPresentation === 'direct' ? ' mg-panel--direct' : ''}`}
-            role={detailPresentation === 'direct' ? 'region' : 'dialog'}
-            aria-modal={detailPresentation === 'direct' ? undefined : 'true'}
+            className={`mg-panel${direct ? ' mg-panel--direct' : ''}`}
+            role={direct ? 'region' : 'dialog'}
+            aria-modal={direct ? undefined : 'true'}
             aria-labelledby="mg-panel-title"
           >
             <div className="mg-reader-tools">
-              {(previousNodeVisit.node || searchOpen) && (
-                <button type="button" className="mg-node-back"
-                  onClick={previousNodeVisit.node ? goBackToPreviousNode : closePanel}
-                  aria-label={previousNodeVisit.node ? `Back to ${previousNodeVisit.node.title || previousNodeVisit.node.id}` : 'Back to search'}>
-                  <ArrowLeft aria-hidden="true" /> {previousNodeVisit.node ? 'Back' : 'Search'}
-                </button>
-              )}
-              <div style={S.panelHeadActions}>
-                <div style={S.tabToggle} role="tablist" aria-label="Note or local graph">
-                  <button
-                    id="mg-tab-text"
-                    type="button"
-                    ref={(node) => { detailTabRefs.current[0] = node; }}
-                    className="mg-tab"
-                    onClick={() => selectDetailTab('text')}
-                    onKeyDown={(event) => onDetailTabKeyDown(event, 0)}
-                    role="tab"
-                    aria-selected={detailTab === 'text'}
-                    aria-controls="mg-detail-panel"
-                    tabIndex={detailTab === 'text' ? 0 : -1}
-                    aria-label="Show note text"
-                    title="Note text"
-                  >
-                    Note
-                  </button>
-                  <button
-                    id="mg-tab-graph"
-                    type="button"
-                    ref={(node) => { detailTabRefs.current[1] = node; }}
-                    className="mg-tab"
-                    onClick={() => selectDetailTab('graph')}
-                    onKeyDown={(event) => onDetailTabKeyDown(event, 1)}
-                    role="tab"
-                    aria-selected={detailTab === 'graph'}
-                    aria-controls="mg-detail-panel"
-                    tabIndex={detailTab === 'graph' ? 0 : -1}
-                    aria-label="Show local graph"
-                    title="Local graph"
-                  >
-                    Graph
-                  </button>
-                </div>
-                <button
-                  ref={panelCloseRef}
-                  type="button"
-                  className="mg-close"
-                  onClick={closePanel}
-                  aria-label={detailPresentation === 'direct' ? 'Back to Memory' : 'Close'}
-                  title={detailPresentation === 'direct' ? 'Back to Memory' : 'Close'}
-                ><X width={20} height={20} aria-hidden="true" /></button>
+              {previousNote ? (
+                <BackLink label={previousNote.title || previousNote.id} onClick={goBackToPreviousNode} />
+              ) : showWayOut ? (
+                <BackLink label={searchOpen ? 'Search' : 'Memory'} buttonRef={panelCloseRef} onClick={closePanel} />
+              ) : null}
+              <div className="mg-reader-actions">
+                <Tabs variant="segmented" label="Note or local graph" idPrefix="mg-detail" value={detailTab} onChange={selectDetailTab}>
+                  <Tab value="text" title="Note text" aria-label="Show note text">Note</Tab>
+                  <Tab value="graph" title="Local graph" aria-label="Show local graph">Graph</Tab>
+                </Tabs>
+                {showClose && (
+                  <IconButton ref={panelCloseRef} label={direct ? 'Back to Memory' : 'Close'} icon={<X />} onClick={closePanel} />
+                )}
               </div>
             </div>
 
@@ -1770,42 +1682,28 @@ export default function App({ appId, token }) {
             {/* Only the active pane mounts, so the local graph does no hidden
                 layout work while the owner is reading the note. */}
             {detailTab === 'graph' && (
-              <div style={S.detailBar} className="mg-detail-bar">
-                <span style={S.localCount}>
-                  {localGraphData.nodes.length} nodes · {localGraphData.links.length} links
-                </span>
-                <div style={S.depthToggle} aria-label="Local graph depth">
-                  {[1, 2, 3, 4].map((d) => (
-                    <button
-                      key={d}
-                      type="button"
-                      style={{ ...S.depthBtn, ...(localDepth === d ? S.depthBtnActive : {}) }}
-                      onClick={() => setLocalDepth(d)}
-                      title={`${d} hop${d === 1 ? '' : 's'}`}
-                    >
-                      {d}
-                    </button>
-                  ))}
-                </div>
+              <div className="mg-detail-bar">
+                <span>{localGraphData.nodes.length} nodes · {localGraphData.links.length} links</span>
+                <SegmentedControl label="Local graph depth" options={DEPTHS} value={String(localDepth)}
+                  onChange={(depth) => setLocalDepth(Number(depth))} />
               </div>
             )}
 
             <div
-              id="mg-detail-panel"
+              id={`mg-detail-panel-${detailTab}`}
               className="mg-detail-body"
               role="tabpanel"
-              aria-labelledby={detailTab === 'text' ? 'mg-tab-text' : 'mg-tab-graph'}
-              style={S.detailBody}
+              aria-labelledby={`mg-detail-tab-${detailTab}`}
             >
               {detailTab === 'text' ? (
-                <div key={selected.id} style={S.panelBody} className="mg-md mg-scroll" onClick={onNoteClick}>
+                <div key={selected.id} className="mg-md mg-scroll" onClick={onNoteClick}>
                   <div className="mg-reader-title">
-                    <div style={S.panelMetaLine}>
+                    <div className="mg-reader-meta">
                       {selected.type === 'moc' ? <span>Topic</span> : (() => {
                         const hub = Array.isArray(selected.mocs) ? nodesById.get(selected.mocs[0]) : null;
                         return hub ? (
                           <button type="button" className="mg-topic-chip" onClick={() => openPanel(hub)}>
-                            <i style={{ background: topicColor(hub.id) }} aria-hidden="true" />
+                            <span className="mg-dot" style={{ background: topicColor(hub.id) }} aria-hidden="true" />
                             {hub.title || hub.id}
                           </button>
                         ) : <span>Not filed</span>;
@@ -1817,25 +1715,21 @@ export default function App({ appId, token }) {
                   </div>
 
                   {Array.isArray(selected.tags) && selected.tags.length > 0 && (
-                    <div style={S.tagRow} className="mg-tag-row">
-                      {selected.tags.map((t) => <span key={t} style={S.tag}>#{t}</span>)}
+                    <div className="mg-tag-row">
+                      {selected.tags.map((t) => <Badge key={t}>#{t}</Badge>)}
                     </div>
                   )}
 
                   {noteState.status === 'loading' && (
-                    <div style={S.notePlaceholder}>
-                      <div className="mg-skel" style={{ width: '70%' }} />
-                      <div className="mg-skel" style={{ width: '95%' }} />
-                      <div className="mg-skel" style={{ width: '88%' }} />
-                      <div className="mg-skel" style={{ width: '60%' }} />
+                    <div className="mg-note-loading">
+                      {['70%', '95%', '88%', '60%'].map((width) => <Skeleton key={width} width={width} height={13} />)}
                     </div>
                   )}
-                  {noteState.status === 'missing' && <div style={S.centerText}>No note body on disk for this entry.</div>}
-                  {noteState.status === 'error' && <div style={S.centerText}>Couldn't load: {noteState.md}</div>}
+                  {noteState.status === 'missing' && <div className="mg-quiet">No note body on disk for this entry.</div>}
+                  {noteState.status === 'error' && <Alert tone="danger">Couldn't load: {noteState.md}</Alert>}
                   {noteState.status === 'ready' && noteState.revalidating && (
-                    <div style={S.mergePill} role="status" aria-live="polite">
-                      <span style={S.mergeDot} aria-hidden="true" />
-                      Merging latest…
+                    <div className="mg-merging" role="status" aria-live="polite">
+                      <StatusIndicator state="running" label="Merging latest…" />
                     </div>
                   )}
                   {noteState.status === 'ready' && (
@@ -1851,13 +1745,15 @@ export default function App({ appId, token }) {
                       )}
                       {showBody && (noteHtml != null
                         ? <div dangerouslySetInnerHTML={{ __html: noteHtml }} />
-                        : <pre style={S.pre}>{noteState.md}</pre>)}
+                        : <pre className="mg-plain">{noteState.md}</pre>)}
                       {relatedNotes.length > 0 && (
                         <section className="mg-related" aria-labelledby="mg-related-title">
                           <h3 id="mg-related-title">{selected.type === 'moc' ? 'In this topic' : 'Linked memories'}</h3>
-                          {relatedNotes.map((node) => (
-                            <NoteRow key={node.id} node={node} color={colorForNode(node)} onOpen={openPanel} />
-                          ))}
+                          <NoteList>
+                            {relatedNotes.map((node) => (
+                              <NoteRow key={node.id} node={node} color={colorForNode(node)} onOpen={openPanel} />
+                            ))}
+                          </NoteList>
                         </section>
                       )}
                       <div className="mg-reader-length">{Array.from(noteState.md).length.toLocaleString()} characters</div>
@@ -1869,7 +1765,7 @@ export default function App({ appId, token }) {
                   )}
                 </div>
               ) : (
-                <div ref={localWrapRef} style={S.localGraphWrap} className="mg-local-graph">
+                <div ref={localWrapRef} className="mg-local-graph">
                   {localDims.w > 0 && localDims.h > 0 && localGraphData.nodes.length > 0 ? (
                     <MemoryGraphRenderer
                       graphData={localGraphData}
@@ -1884,23 +1780,18 @@ export default function App({ appId, token }) {
                       onNodeHover={(n) => setHoverId(n ? n.id : null)}
                     />
                   ) : (
-                    <div style={S.localEmpty}>
-                      Laying out local graph…
-                    </div>
+                    <LoadingState className="mg-center" label="Laying out local graph…" />
                   )}
                 </div>
               )}
             </div>
 
-            <div style={S.panelFoot} className="mg-panel-foot">
-              <button type="button" className="mg-action mg-discuss" onClick={() => discuss(selected)}>
-                <ChatGlyph />
-                Discuss in a new chat
-              </button>
+            <div className="mg-panel-foot">
+              <Button className="mg-discuss" icon={<Chat />} onClick={() => discuss(selected)}>Discuss in a new chat</Button>
             </div>
           </aside>
         </>
       )}
-    </div>
+    </AppShell>
   );
 }

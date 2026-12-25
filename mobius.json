@@ -47,7 +47,8 @@
       "react-dom",
       "marked",
       "dompurify",
-      "@openai/apps-sdk-ui/components/Icon"
+      "@openai/apps-sdk-ui/components/Icon",
+      "@mobius/ui"
     ]
   },
   "embeds_agent": false,
@@ -81,7 +82,7 @@
     "ui/Picker.jsx",
     "ui/MemoryList.jsx",
     "ui/EmptyConstellation.jsx",
-    "ui/ChatGlyph.jsx",
+    "ui/ScreenHead.jsx",
     "ui/BackgroundAgentList.jsx",
     "ui/SupportingChats.jsx",
     "ui/ActivityView.jsx",

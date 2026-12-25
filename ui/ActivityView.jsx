@@ -1,5 +1,7 @@
 import React, { useMemo } from 'react'
-import { Moon, MemoryWriteSm, Pulse, Trash, Warning } from '@openai/apps-sdk-ui/components/Icon'
+import { Moon, MemoryWriteSm, Pulse, Trash } from '@openai/apps-sdk-ui/components/Icon'
+import { Alert, Badge, Button, Card, ContentContainer, ListRow, PageHeader, ProgressBar, Section } from '@mobius/ui'
+import { NoteList, NoteRow } from './HomeView.jsx'
 import { noModelAvailable, runProblem } from './overview.js'
 import { parseLines, useShared } from './useShared.js'
 
@@ -44,10 +46,10 @@ function headline(run, learned, retired) {
 
 function Stat({ value, label }) {
   return (
-    <div className="mg-act-stat">
+    <Card className="mg-act-stat">
       <strong>{value}</strong>
       <span>{label}</span>
-    </div>
+    </Card>
   )
 }
 
@@ -58,7 +60,7 @@ function Meter({ value, label, detail }) {
         <span>{label}</span>
         <strong>{value}%</strong>
       </div>
-      <div className="mg-act-bar" role="presentation"><span style={{ width: `${value}%` }} /></div>
+      <ProgressBar value={value} label={label} />
       <p>{detail}</p>
     </div>
   )
@@ -91,26 +93,22 @@ export function ActivityView({ store, graph, colorForNode, onOpenNode, onOpenSet
 
   return (
     <div className="mg-act mg-scroll">
-      <div className="mg-act-col">
-        <section className="mg-act-hero" aria-labelledby="mg-act-title">
+      <ContentContainer width="read">
+        <section className="mg-act-hero" aria-label="Latest update">
           <p className="mg-act-kicker"><Moon aria-hidden="true" /> Latest update</p>
-          <h2 id="mg-act-title">{headline(run, learned.length, retired.length)}</h2>
-          {run && (
-            <p className="mg-act-sub">
+          <PageHeader
+            title={headline(run, learned.length, retired.length)}
+            description={run ? <>
               {when(run.finished_at || run.started_at)}
               {duration != null && run.status !== 'running' && ` · took ${duration} min`}
-            </p>
-          )}
+            </> : undefined}
+          />
           {problem && (
-            <div className="mg-act-problem" role="status">
-              <Warning aria-hidden="true" />
-              <div>
-                <p>{problem}</p>
-                {onOpenSettings && noModelAvailable(run) && (
-                  <button type="button" className="mg-action" onClick={onOpenSettings}>Choose background models</button>
-                )}
-              </div>
-            </div>
+            <Alert tone="warning" actions={onOpenSettings && noModelAvailable(run)
+              ? <Button size="sm" onClick={onOpenSettings}>Choose background models</Button>
+              : undefined}>
+              {problem}
+            </Alert>
           )}
           {published && (
             <div className="mg-act-stats">
@@ -122,59 +120,38 @@ export function ActivityView({ store, graph, colorForNode, onOpenNode, onOpenSet
         </section>
 
         {(learned.length > 0 || retired.length > 0) && (
-          <section className="mg-act-section" aria-labelledby="mg-act-learned">
-            <h3 id="mg-act-learned">What changed</h3>
-            <ul className="mg-act-rows">
+          <Section aria-label="What changed" title="What changed">
+            <NoteList>
               {learned.map((node) => (
-                <li key={node.path}>
-                  <button type="button" className="mg-act-row" onClick={() => onOpenNode(node)}>
-                    <span className="mg-act-dot" style={{ background: colorForNode(node) }} />
-                    <span className="mg-act-row-text">
-                      <strong>{node.title || humanize(node.path)}</strong>
-                      {node.description && <span>{node.description}</span>}
-                    </span>
-                  </button>
-                </li>
+                <NoteRow key={node.path} node={{ ...node, title: node.title || humanize(node.path) }}
+                  color={colorForNode(node)} onOpen={() => onOpenNode(node)} />
               ))}
               {retired.map((path) => (
-                <li key={path} className="mg-act-retired">
-                  <Trash aria-hidden="true" />
-                  <span>Retired · {humanize(path)}</span>
-                </li>
+                <ListRow key={path} className="mg-act-retired" lead={<Trash aria-hidden="true" />} title={`Retired · ${humanize(path)}`} />
               ))}
-            </ul>
-          </section>
+            </NoteList>
+          </Section>
         )}
 
-        <section className="mg-act-section" aria-labelledby="mg-act-saved">
-          <h3 id="mg-act-saved">
-            Waiting for tonight
-            {captures.length > 0 && <span className="mg-act-count">{captures.length}</span>}
-          </h3>
+        <Section aria-label="Waiting for tonight" title={<>Waiting for tonight{captures.length > 0 && <Badge>{captures.length}</Badge>}</>}>
           {captures.length ? (
-            <ul className="mg-act-cards">
+            <NoteList>
               {captures.slice().reverse().map((item) => (
-                <li key={item.id}>
-                  <MemoryWriteSm aria-hidden="true" />
-                  <div>
-                    <p>{item.text}</p>
-                    <small>{when(item.at)}</small>
-                  </div>
-                </li>
+                <ListRow key={item.id} wrap className="mg-act-capture" lead={<MemoryWriteSm aria-hidden="true" />}
+                  title={item.text} subtitle={when(item.at)} />
               ))}
-            </ul>
+            </NoteList>
           ) : (
-            <p className="mg-act-empty">
+            <p className="mg-quiet">
               Nothing waiting. Chats save what they learn here, and tonight’s run
               files it into Memory.
             </p>
           )}
-        </section>
+        </Section>
 
-        <section className="mg-act-section" aria-labelledby="mg-act-recall">
-          <h3 id="mg-act-recall"><Pulse aria-hidden="true" /> How well chats recall</h3>
+        <Section aria-label="How well chats recall" title={<><Pulse aria-hidden="true" /> How well chats recall</>}>
           {found == null ? (
-            <p className="mg-act-empty">
+            <p className="mg-quiet">
               Measured once the nightly run replays recent chat lookups.
             </p>
           ) : (
@@ -193,8 +170,8 @@ export function ActivityView({ store, graph, colorForNode, onOpenNode, onOpenSet
               )}
             </>
           )}
-        </section>
-      </div>
+        </Section>
+      </ContentContainer>
     </div>
   )
 }
