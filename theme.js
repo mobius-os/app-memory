@@ -31,7 +31,7 @@ export const CSS = `
 .mg-app-header .m-app-header__actions { flex-basis: auto; }
 .mg-app-header .m-app-header__actions > :last-child { margin-right: -9px; }
 .mg-app-header .m-btn[aria-expanded="true"] { background: var(--sel-fill, var(--surface-2)); color: var(--text); }
-.mg-tabs .m-tabs__list { border-bottom: 0; margin-left: -12px; }
+.mg-tabs .m-tabs__list { box-shadow: none; margin-left: -12px; }
 .mg-tabs .m-tabs__tab::after { bottom: 0 !important; }
 @media (min-width: 641px) {
   .mg-app-header .m-app-header__below { flex: none; order: 1; display: flex; align-items: flex-end; }
@@ -405,7 +405,7 @@ export const CSS = `
 
 /* ---- Home -------------------------------------------------------------------- */
 .mg-home, .mg-list, .mg-act { position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain; }
-.mg-home .m-section__head > .m-btn { margin-right: -12px; }
+.mg-home .m-section__actions > .m-btn { margin-right: -12px; }
 .mg-search + .mg-alert-link { margin-top: 16px; }
 .mg-alert-link { width: 100%; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .mg-alert-link > .m-alert__text > span { display: block; }
