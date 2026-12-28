@@ -47,6 +47,9 @@ export function findFrontendNodeModules() {
 
 export const frontendNodeModules = findFrontendNodeModules()
 
+// The graph is Möbius's own source, which its app compiler offers by this name.
+const memoryGraph = join(frontendNodeModules, '..', 'src', 'memoryGraph', 'index.js')
+
 // Möbius compiles mini-apps with Rolldown, so the tests bundle the same way.
 // Keeping the bundler behind one helper stops each test from re-encoding the
 // compiler's command line.
@@ -60,7 +63,7 @@ export async function bundleModule({ entry, outfile, alias = {} }) {
     platform: 'node',
     tsconfig: false,
     transform: { jsx: 'react-jsx' },
-    resolve: { alias, modules: [frontendNodeModules, 'node_modules'] },
+    resolve: { alias: { '@mobius/memory-graph': memoryGraph, ...alias }, modules: [frontendNodeModules, 'node_modules'] },
   })
   // codeSplitting:false matches the shell compiler: index.jsx's dynamic
   // imports (marked, dompurify) are inlined into one module rather than

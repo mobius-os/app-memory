@@ -4,7 +4,6 @@ import { mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { bundleModule } from './test-deps.mjs'
 import { canReorderAgentSlots, reorderAgentSlots } from '../ui/backgroundAgentOrder.js'
-import { createSimulation, graphSignature } from '../graph/simulation.mjs'
 import { readerSections } from '../domain.js'
 
 mkdirSync(new URL('./.build/', import.meta.url), { recursive: true })
@@ -60,13 +59,7 @@ test('note summaries are visible once while supporting chats stay provenance-onl
 })
 
 const {
-  buildLocalGraphData,
-  computeRendererFitTransform,
-  layoutRendererGraphData,
-  normalizeRendererGraphData,
-  shouldShowScreenLabel,
   renderWikiLinks,
-  nodeRadius,
   safeMemoryPath,
   neutralizeMemoryMarkdown,
   parseDailyCronTime,
@@ -81,22 +74,6 @@ const {
 } = await bundleModule({
   entry: fileURLToPath(new URL('../index.jsx', import.meta.url)),
   outfile: fileURLToPath(new URL('./.build/index.mjs', import.meta.url)),
-})
-
-test('nodeRadius uses observed reads and ignores legacy importance metadata', () => {
-  assert.equal(nodeRadius({ access_count: 0 }), 3.88)
-  assert.equal(nodeRadius({ importance: 99, access_count: 0 }), 3.88)
-  assert.ok(Math.abs(nodeRadius({ access_count: 7 }) - 7.72) < 1e-9)
-})
-
-test('nodeRadius applies the MOC multiplier', () => {
-  assert.ok(Math.abs(nodeRadius({ type: 'moc', access_count: 0 }) - 5.1216) < 1e-9)
-})
-
-test('nodeRadius guards sparse and malformed node data', () => {
-  assert.equal(nodeRadius(), 3.88)
-  assert.equal(nodeRadius({ access_count: -2 }), 3.88)
-  assert.equal(nodeRadius({ access_count: Infinity }), 3.88)
 })
 
 test('effectiveReadCount uses the newest valid cumulative counter', () => {
@@ -201,6 +178,7 @@ test('manifest activates Memory only through a system prompt contribution', () =
   assert.deepEqual(manifest.runtime.imports, [
     'react', 'react-dom', 'marked', 'dompurify',
     '@openai/apps-sdk-ui/components/Icon',
+    '@mobius/memory-graph',
   ])
   assert.equal('esm_deps' in manifest.runtime, false)
 })
@@ -410,230 +388,6 @@ test('renderWikiLinks replaces slugs with note titles and keeps aliases', () => 
     out,
     'See [Alpha Beta](#memory-node-abc) and [custom label](#memory-node-def) and [missing](#memory-node-missing).',
   )
-})
-
-test('buildLocalGraphData returns a depth-limited neighborhood', () => {
-  const graph = {
-    nodes: [
-      { id: 'a', title: 'A' },
-      { id: 'b', title: 'B' },
-      { id: 'c', title: 'C' },
-      { id: 'd', title: 'D' },
-      { id: 'e', title: 'E' },
-      { id: 'f', title: 'F' },
-    ],
-    edges: [
-      { source: 'a', target: 'b', kind: 'link' },
-      { source: 'b', target: 'c', kind: 'link' },
-      { source: 'c', target: 'd', kind: 'link' },
-      { source: 'd', target: 'e', kind: 'link' },
-      { source: 'e', target: 'f', kind: 'link' },
-    ],
-  }
-  const oneHop = buildLocalGraphData(graph, 'a', 1)
-  assert.deepEqual(oneHop.nodes.map((n) => n.id).sort(), ['a', 'b'])
-  assert.equal(oneHop.nodes.find((n) => n.id === 'a').localDepth, 0)
-  assert.equal(oneHop.nodes.find((n) => n.id === 'b').localDepth, 1)
-  assert.equal(oneHop.nodes.every((n) => n.showLabelAlways), true)
-  assert.deepEqual(oneHop.links.map((e) => `${e.source}-${e.target}`), ['a-b'])
-
-  const capped = buildLocalGraphData(graph, 'a', 99)
-  assert.deepEqual(capped.nodes.map((n) => n.id).sort(), ['a', 'b', 'c', 'd', 'e'])
-  assert.equal(capped.links.length, 4)
-})
-
-test('screen labels keep global graph selective at low zoom', () => {
-  assert.equal(shouldShowScreenLabel({ id: 'hub', type: 'moc' }, 0.2, 0, { mode: 'global', compact: true }), true)
-  // Topic names may all show once zoom reaches the readable floor: the
-  // renderer drops any label that would overlap another.
-  assert.equal(shouldShowScreenLabel({ id: 'hub', type: 'moc' }, 0.2, 1, { mode: 'global', compact: true }), true)
-  assert.equal(shouldShowScreenLabel({ id: 'hub', type: 'moc' }, 0.15, 1, { mode: 'global', compact: true }), false)
-  assert.equal(shouldShowScreenLabel({ id: 'plain' }, 0.89, 0, { mode: 'global' }), false)
-  assert.equal(shouldShowScreenLabel({ id: 'plain' }, 1.1, 5, { mode: 'global' }), true)
-  assert.equal(shouldShowScreenLabel({ id: 'plain' }, 1.1, 6, { mode: 'global' }), false)
-  assert.equal(shouldShowScreenLabel({ id: 'plain' }, 1.1, 1, { mode: 'global', compact: true }), true)
-  assert.equal(shouldShowScreenLabel({ id: 'plain' }, 1.1, 2, { mode: 'global', compact: true }), false)
-})
-
-test('screen labels show local center and nearby nodes before distant nodes', () => {
-  assert.equal(shouldShowScreenLabel({ id: 'center', localDepth: 0 }, 0.1, 99, { mode: 'local' }), true)
-  assert.equal(shouldShowScreenLabel({ id: 'near', localDepth: 1 }, 0.72, 99, { mode: 'local' }), true)
-  assert.equal(shouldShowScreenLabel({ id: 'far', localDepth: 2 }, 1.14, 0, { mode: 'local' }), false)
-  assert.equal(shouldShowScreenLabel({ id: 'far', localDepth: 2 }, 1.15, 0, { mode: 'local' }), true)
-})
-
-test('screen labels keep local hubs labelled as navigation anchors when zoomed out', () => {
-  // Below every local distance threshold (0.72 / 1.15 / 1.7) and outranked,
-  // so only the hub guarantee can keep these labels on screen.
-  assert.equal(shouldShowScreenLabel({ id: 'hub', type: 'moc', localDepth: 1 }, 0.5, 99, { mode: 'local' }), true)
-  assert.equal(shouldShowScreenLabel({ id: 'hub', type: 'moc', localDepth: 2 }, 1.1, 99, { mode: 'local' }), true)
-  assert.equal(shouldShowScreenLabel({ id: 'hub', type: 'moc', localDepth: 4 }, 0.2, 99, { mode: 'local', compact: true }), true)
-  // Non-hubs at the same distance and zoom stay suppressed.
-  assert.equal(shouldShowScreenLabel({ id: 'plain', localDepth: 1 }, 0.5, 99, { mode: 'local' }), false)
-  assert.equal(shouldShowScreenLabel({ id: 'plain', localDepth: 4 }, 0.2, 99, { mode: 'local', compact: true }), false)
-})
-
-test('normalizeRendererGraphData clones nodes and drops dangling links', () => {
-  const out = normalizeRendererGraphData({
-    nodes: [
-      { id: 'a', title: 'A' },
-      { id: 'b', title: 'B', x: 12, y: -3 },
-    ],
-    links: [
-      { source: 'a', target: 'b', kind: 'link' },
-      { source: 'a', target: 'missing', kind: 'link' },
-    ],
-  }, 400, 300)
-
-  assert.equal(out.nodes.length, 2)
-  assert.equal(out.links.length, 1)
-  assert.equal(out.links[0].source.id, 'a')
-  assert.equal(out.links[0].target.id, 'b')
-  assert.equal(out.nodes.find((n) => n.id === 'b').x, 12)
-  assert.equal(Number.isFinite(out.nodes.find((n) => n.id === 'a').x), true)
-})
-
-test('computeRendererFitTransform centers finite graph bounds within limits', () => {
-  const fit = computeRendererFitTransform([
-    { id: 'a', x: -100, y: -50 },
-    { id: 'b', x: 100, y: 50 },
-  ], 400, 300, { padding: 40, minScale: 0.5, maxScale: 1.2 })
-
-  assert.equal(fit.k <= 1.2, true)
-  assert.equal(fit.k >= 0.5, true)
-  assert.equal(Math.round(fit.x), 200)
-  assert.equal(Math.round(fit.y), 150)
-})
-
-test('SVG graph layout is deterministic, finite, and does not mutate input', () => {
-  const input = {
-    nodes: Array.from({ length: 60 }, (_, index) => ({
-      id: `node-${index}`,
-      title: `Node ${index}`,
-      type: index % 15 === 0 ? 'moc' : 'note',
-      access_count: index % 10,
-    })),
-    links: Array.from({ length: 59 }, (_, index) => ({
-      source: `node-${index}`,
-      target: `node-${index + 1}`,
-      kind: index % 8 === 0 ? 'moc' : 'link',
-    })),
-  }
-  const snapshot = structuredClone(input)
-  const first = layoutRendererGraphData(input, 960, 640, { mode: 'global' })
-  const second = layoutRendererGraphData(input, 960, 640, { mode: 'global' })
-
-  assert.deepEqual(input, snapshot)
-  assert.equal(first.nodes.length, 60)
-  assert.equal(first.links.length, 59)
-  assert.deepEqual(
-    first.nodes.map(({ x, y }) => [x, y]),
-    second.nodes.map(({ x, y }) => [x, y]),
-  )
-  for (const node of first.nodes) {
-    assert.equal(Number.isFinite(node.x), true, `${node.id} x`)
-    assert.equal(Number.isFinite(node.y), true, `${node.id} y`)
-  }
-})
-
-test('graph layout separates topics: members sit nearer their own topic than any other', () => {
-  const topics = ['alpha', 'beta', 'gamma', 'delta']
-  const nodes = []
-  const links = []
-  for (const topic of topics) {
-    nodes.push({ id: topic, title: topic, type: 'moc' })
-    for (let i = 0; i < 40; i += 1) {
-      const id = `${topic}-${i}`
-      nodes.push({ id, title: id, type: 'note', mocs: [topic] })
-      links.push({ source: id, target: topic, kind: 'moc' })
-      if (i) links.push({ source: id, target: `${topic}-${i - 1}`, kind: 'link' })
-    }
-  }
-  // Cross-topic links that would collapse a naive layout into one ball.
-  for (let i = 0; i < 40; i += 3) {
-    links.push({ source: `alpha-${i}`, target: `beta-${i}`, kind: 'link' })
-    links.push({ source: `gamma-${i}`, target: `delta-${i}`, kind: 'link' })
-    links.push({ source: `beta-${i}`, target: `gamma-${(i + 7) % 40}`, kind: 'link' })
-  }
-  const out = layoutRendererGraphData({ nodes, links }, 960, 640, { mode: 'global' })
-  const centroid = (topic) => {
-    const members = out.nodes.filter((node) => (node.mocs?.[0] || node.id) === topic)
-    return {
-      x: members.reduce((sum, node) => sum + node.x, 0) / members.length,
-      y: members.reduce((sum, node) => sum + node.y, 0) / members.length,
-    }
-  }
-  const centers = Object.fromEntries(topics.map((topic) => [topic, centroid(topic)]))
-  let nearestOwn = 0
-  for (const node of out.nodes) {
-    const own = node.mocs?.[0] || node.id
-    const distance = (topic) => Math.hypot(node.x - centers[topic].x, node.y - centers[topic].y)
-    if (topics.every((topic) => topic === own || distance(own) < distance(topic))) nearestOwn += 1
-  }
-  assert.ok(nearestOwn / out.nodes.length > 0.97, `only ${nearestOwn}/${out.nodes.length} nodes sit with their topic`)
-})
-
-test('graph layout scales to large graphs and reuses cached positions', () => {
-  const nodes = Array.from({ length: 1500 }, (_, index) => ({
-    id: `n${index}`,
-    type: index % 100 === 0 ? 'moc' : 'note',
-    mocs: index % 100 === 0 ? [] : [`n${Math.floor(index / 100) * 100}`],
-  }))
-  const links = nodes.slice(1).map((node, index) => ({ source: node.id, target: `n${index}`, kind: 'link' }))
-  const started = performance.now()
-  const graph = normalizeRendererGraphData({ nodes, links })
-  const sim = createSimulation(graph.nodes, graph.links, { mode: 'global' })
-  sim.tick(20)
-  const perTick = (performance.now() - started) / 20
-  assert.ok(perTick < 60, `tick took ${perTick.toFixed(1)}ms`)
-
-  sim.run(400)
-  const cached = sim.positions()
-  const warm = createSimulation(normalizeRendererGraphData({ nodes, links }).nodes, graph.links, { mode: 'global', cached })
-  assert.equal(warm.alpha, 0, 'an unchanged graph starts settled from the cache')
-  assert.equal(warm.nodes[7].x, cached.get('n7').x)
-
-  const grown = normalizeRendererGraphData({ nodes: [...nodes, { id: 'new', mocs: ['n0'] }], links })
-  const partial = createSimulation(grown.nodes, grown.links, { mode: 'global', cached })
-  assert.ok(partial.alpha > 0 && partial.alpha < 0.5, 'a new note warm-starts instead of a full re-layout')
-  assert.equal(graphSignature(graph.nodes, graph.links), graphSignature(warm.nodes, graph.links))
-  assert.notEqual(graphSignature(graph.nodes, graph.links), graphSignature(grown.nodes, grown.links))
-})
-
-test('graph normalization drops duplicate ids and their ambiguous links', () => {
-  const graph = normalizeRendererGraphData({
-    nodes: [
-      { id: 'stable', title: 'First' },
-      { id: 'stable', title: 'Duplicate' },
-      { id: 'other', title: 'Other' },
-    ],
-    links: [
-      { source: 'stable', target: 'other' },
-      { source: 'missing', target: 'other' },
-    ],
-  }, 800, 600)
-
-  assert.deepEqual(graph.nodes.map((node) => node.title), ['First', 'Other'])
-  assert.equal(graph.links.length, 1)
-})
-
-test('graph renderer draws on an accessible canvas without global runtime script loading', () => {
-  const source = readFileSync(new URL('../graph/render.jsx', import.meta.url), 'utf8')
-  const entry = readFileSync(new URL('../index.jsx', import.meta.url), 'utf8')
-  const constants = readFileSync(new URL('../constants.js', import.meta.url), 'utf8')
-
-  assert.match(source, /<canvas/)
-  assert.match(source, /role="application"/)
-  assert.match(source, /aria-live="polite"/)
-  assert.match(source, /key === 'Enter'/)
-  assert.match(source, /key === 'Escape'/)
-  assert.match(source, /Retry graph/)
-  assert.match(source, /signal\?\.\('error', \{\s*phase: 'graph_layout'/)
-  assert.match(source, /requestAnimationFrame/)
-  assert.match(source, /onVisibilityChange/)
-  assert.doesNotMatch(source, /PIXI|WebGL|loadScriptOnce/)
-  assert.doesNotMatch(entry, /graphRuntime|loadScriptOnce|D3_URL|PIXI_URL/)
-  assert.doesNotMatch(constants, /d3@|pixi\.js@/)
 })
 
 test('safeMemoryPath accepts normal markdown note paths and encodes segments', () => {
@@ -1402,11 +1156,9 @@ test('reader suppresses only complete duplicate text and keeps linked content', 
   assert.equal(readerSections('[[Coffee]]', '', '[[Coffee]]').showBody, true)
 })
 
-test('every ui and graph module ships in source_files', () => {
+test('every ui module ships in source_files', () => {
   const manifest = JSON.parse(readFileSync(new URL('../mobius.json', import.meta.url), 'utf8'))
-  for (const dir of ['ui', 'graph']) {
-    for (const name of readdirSync(new URL(`../${dir}/`, import.meta.url))) {
-      if (/\.(m?js|jsx)$/.test(name)) assert.ok(manifest.source_files.includes(`${dir}/${name}`), `${dir}/${name}`)
-    }
+  for (const name of readdirSync(new URL('../ui/', import.meta.url))) {
+    if (/\.(m?js|jsx)$/.test(name)) assert.ok(manifest.source_files.includes(`ui/${name}`), `ui/${name}`)
   }
 })
