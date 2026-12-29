@@ -1,7 +1,7 @@
 {
   "id": "memory",
   "name": "Memory",
-  "version": "2.6.0",
+  "version": "2.6.1",
   "description": "Build and retrieve an optional graph of durable facts without injecting it into every chat.",
   "author": "mobius-os",
   "license": "MIT",
@@ -59,6 +59,7 @@
     "memory_read.py",
     "remember.py",
     "memory_benchmark.py",
+    "evidence.py",
     "service.py",
     "memory_text_provider.py",
     "memory_runner.py",
