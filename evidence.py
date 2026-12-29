@@ -227,6 +227,23 @@ def section_memory(limit):
               f"changed={len(status.get('changed_paths') or [])}  "
               f"deleted={len(status.get('deleted_paths') or [])}")
 
+    try:
+        with open(MEM_RECALL_STATS) as fh:
+            recall = json.load(fh)
+    except (OSError, ValueError):
+        recall = None
+    if recall:
+        print("  recall audit: "
+              f"reads={recall.get('reads_audited', 0)}  "
+              f"miss={float(recall.get('miss_rate', recall.get('important_miss_rate', 0)) or 0):.1%}  "
+              f"overreach={float(recall.get('overreach_rate', 0) or 0):.1%}  "
+              f"no-memory={float(recall.get('no_memory_rate', 0) or 0):.1%}  "
+              f"host-override={float(recall.get('model_to_host_selection_override_rate', 0) or 0):.1%}")
+        print("  miss classes: "
+              f"route={recall.get('route_misses', 0)}  "
+              f"continuation={recall.get('continuation_misses', 0)}  "
+              f"selection={recall.get('selection_misses', 0)}")
+
     # Last few consolidation outcomes from the append-only update log.
     entries = _read_update_log(limit)
     if not entries:
@@ -248,23 +265,6 @@ def section_memory(limit):
             print(f"        summary: {short(e['summary'], 88)}")
         for fu in (e.get("followups") or [])[:2]:
             print(f"        followup: {short(fu, 88)}")
-
-    try:
-        with open(MEM_RECALL_STATS) as fh:
-            recall = json.load(fh)
-    except (OSError, ValueError):
-        recall = None
-    if recall:
-        print("  recall audit: "
-              f"reads={recall.get('reads_audited', 0)}  "
-              f"miss={float(recall.get('miss_rate', recall.get('important_miss_rate', 0)) or 0):.1%}  "
-              f"overreach={float(recall.get('overreach_rate', 0) or 0):.1%}  "
-              f"no-memory={float(recall.get('no_memory_rate', 0) or 0):.1%}  "
-              f"host-override={float(recall.get('model_to_host_selection_override_rate', 0) or 0):.1%}")
-        print("  miss classes: "
-              f"route={recall.get('route_misses', 0)}  "
-              f"continuation={recall.get('continuation_misses', 0)}  "
-              f"selection={recall.get('selection_misses', 0)}")
 
 
 def _delta(a, b):

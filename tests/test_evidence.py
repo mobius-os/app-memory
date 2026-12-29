@@ -100,6 +100,23 @@ class EvidenceTests(unittest.TestCase):
 
     self.assertIn(f"run={run_id}", output.getvalue())
 
+  def test_memory_section_reports_the_recall_audit_without_an_update_log(self):
+    with tempfile.TemporaryDirectory() as raw:
+      stats = Path(raw) / "recall.json"
+      stats.write_text(json.dumps({"reads_audited": 12, "miss_rate": 0.25}))
+      output = io.StringIO()
+      with (
+        mock.patch.object(evidence, "MEM_RUN_STATUS", "/missing/status"),
+        mock.patch.object(evidence, "MEM_UPDATE_LOG", "/missing/updates"),
+        mock.patch.object(evidence, "MEM_RECALL_STATS", str(stats)),
+        mock.patch.object(evidence, "this_app", return_value=None),
+        contextlib.redirect_stdout(output),
+      ):
+        evidence.section_memory(3)
+
+    self.assertIn("recall audit: reads=12  miss=25.0%", output.getvalue())
+    self.assertIn("update-log: (none found)", output.getvalue())
+
   def test_writer_diff_is_limited_to_reported_memory_paths(self):
     with tempfile.TemporaryDirectory() as raw:
       repo = Path(raw)
