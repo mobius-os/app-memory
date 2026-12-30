@@ -73,6 +73,20 @@ vocabulary. Every new note must be linked from at least one MOC; every MOC must
 be reachable from `index.md`. Put a short answer beside each link so a parent
 often answers the question without opening the child.
 
+## Reviewing Memory
+
+To review Memory's health, or to ground the coaching of an agent that used it,
+start from one read-only bundle instead of many separate reads:
+
+```bash
+python3 <Memory source_dir>/evidence.py [--hours 72] [--limit 5] [--traces 12] [--memory-writer-packet] [CHAT_ID]
+```
+
+It prints the latest consolidation run and outcomes, the recall audit, recent
+read-traces with their chats, platform skill reads, and with a chat id that
+chat's recall and how to fork it. `--memory-writer-packet` adds a bounded
+review of the latest writer outcome. It gathers evidence and judges nothing.
+
 ## Scheduled consolidation
 
 The mission is to make future recall more useful to the partner, not to

@@ -20,13 +20,13 @@ function firstFrame(nav) {
   globalThis.window = { mobius: { nav }, matchMedia: () => ({ matches: false }) }
   try {
     const html = renderApp({ appId: 7, token: 't' })
-    // The pressed view toggle, by its accessible name ("List view" or "List").
-    const pressed = html.match(/<button[^>]*aria-pressed="true"[^>]*>([^<]*)/)
-    const name = pressed?.[0].match(/aria-label="([^"]+)"/)?.[1] || pressed?.[1] || ''
+    // The chosen tab of the views, then of the settings sections when open.
+    const chosen = [...html.matchAll(/<button[^>]*role="tab"[^>]*>([^<]+)/g)]
+      .filter(([tag]) => tag.includes('aria-selected="true"')).map(([, name]) => name)
     return {
-      view: name.split(' ')[0].toLowerCase(),
+      view: chosen[0]?.toLowerCase(),
       settingsOpen: html.includes('id="mg-settings-title"'),
-      section: html.match(/role="tab"[^>]*aria-selected="true">([^<]+)/)?.[1] || null,
+      section: chosen[1] || null,
     }
   } finally {
     delete globalThis.window
@@ -91,11 +91,9 @@ test('a failed agent settings load shows its error instead of throwing', () => {
 })
 
 test('settings sections are keyboard tabs and focus returns when settings closes', () => {
-  assert.match(source, /role="tablist" aria-label="Memory settings sections"/)
-  assert.match(source, /\['ArrowLeft', 'ArrowRight', 'Home', 'End'\]\.includes\(event\.key\)/)
-  assert.match(source, /tabIndex=\{settingsSection === key \? 0 : -1\}/)
-  assert.match(source, /aria-selected=\{settingsSection === key\}/)
-  assert.match(source, /role="tabpanel"\s+id="mg-settings-panel" aria-labelledby=\{`mg-settings-tab-\$\{settingsSection\}`\}/)
+  // The kit's Tabs bring the arrow keys, Home, End and the roving tab stop.
+  assert.match(source, /<Tabs className="mg-tabs mg-settings-nav" label="Memory settings sections" idPrefix="mg-settings"\s+value=\{settingsSection\} onChange=\{setSettingsSection\}>/)
+  assert.match(source, /role="tabpanel"\s+id=\{`mg-settings-panel-\$\{settingsSection\}`\} aria-labelledby=\{`mg-settings-tab-\$\{settingsSection\}`\}/)
   assert.match(source, /const opener = document\.activeElement;/)
   assert.match(source, /opener\?\.isConnected && opener !== document\.body \? opener : settingsButtonRef\.current/)
 })
@@ -110,18 +108,15 @@ test('settings keep a fixed frame while only the section panel scrolls', () => {
   const rule = (selector) => css.match(new RegExp(`\\n${selector.replace('.', '\\.')} \\{([^}]*)\\}`))?.[1] || ''
   assert.match(rule('.mg-settings-deck'), /height: min\(620px, 100%\)/)
   assert.doesNotMatch(rule('.mg-settings-deck'), /max-height/)
-  for (const fixed of ['.mg-settings-head', '.mg-settings-nav', '.mg-settings-foot']) {
+  for (const fixed of ['.mg-head', '.mg-settings-nav', '.mg-settings-foot']) {
     assert.match(rule(fixed), /flex: none/, fixed)
   }
   assert.match(rule('.mg-settings-content'), /flex: 1;[\s\S]*min-height: 0;[\s\S]*overflow-y: auto/)
 })
 
-test('save, retry and discuss share one neutral action style', () => {
-  assert.equal(source.match(/className="mg-action" onClick=\{load(Schedule|AgentSettings)\}>Retry</g).length, 2)
-  assert.match(source, /className="mg-action mg-settings-save"/)
-  assert.match(source, /className="mg-action mg-discuss"/)
-  const action = css.match(/\n\.mg-action \{([^}]*)\}/)?.[1] || ''
-  assert.match(action, /background: var\(--btn-fill, var\(--surface-2\)\); color: var\(--text\)/)
-  assert.doesNotMatch(css, /\.mg-settings-save \{/)
-  assert.doesNotMatch(source, /S\.discussBtn/)
+test('save, retry and discuss are the kit\'s neutral button', () => {
+  assert.equal(source.match(/<Button size="sm" onClick=\{load(Schedule|AgentSettings)\}>Retry</g).length, 2)
+  assert.match(source, /<Button\s+onClick=\{[^}]*save(Schedule|AgentSettings)[\s\S]{0,700}?'Save schedule' : 'Save settings'/)
+  assert.match(source, /<Button className="mg-discuss" icon=\{<Chat \/>\} onClick=\{\(\) => discuss\(selected\)\}>/)
+  assert.doesNotMatch(css, /\.mg-action|\.mg-settings-save/)
 })
