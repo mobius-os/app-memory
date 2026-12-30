@@ -48,7 +48,8 @@
       "marked",
       "dompurify",
       "@openai/apps-sdk-ui/components/Icon",
-      "@mobius/ui"
+      "@mobius/ui",
+      "@mobius/memory-graph"
     ]
   },
   "embeds_agent": false,
@@ -73,9 +74,6 @@
     "theme.js",
     "domain.js",
     "storage.js",
-    "graph/render.jsx",
-    "graph/viewport.mjs",
-    "graph/simulation.mjs",
     "ui/HomeView.jsx",
     "ui/searchNav.js",
     "ui/overview.js",

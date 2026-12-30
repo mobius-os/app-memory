@@ -2,12 +2,13 @@
 // source_files; the multi-file installer fetches each path and Rolldown bundles
 // from this entry, resolving the relative imports below at compile time.
 //
-//   constants.js  — shared storage URLs, palette, and style table
+//   constants.js  — shared storage URLs
 //   theme.js      — the single app stylesheet (CSS)
-//   domain.js     — pure + DOM-level graph, markdown, sanitization, and formatting helpers; no React/network
+//   domain.js     — pure + DOM-level markdown, sanitization, and formatting helpers; no React/network
 //   storage.js    — shared-memory read-through cache and subscribe store
-//   graph/render.jsx — dependency-free SVG renderer, layout, and interaction math
 //   ui/*.jsx      — one React component per file
+//
+// The graph is Möbius's own (frontend/src/memoryGraph there), shared with projects.
 //
 // Only App lives here: it owns top-level graph/note state, persistence wiring,
 // shell navigation state, and mounts the graph, list, and note-panel UI.
@@ -31,20 +32,16 @@ import {
   Tab,
   Tabs,
 } from '@mobius/ui'
-import { PALETTE } from './constants.js'
 import { CSS } from './theme.js'
 import { makeSharedMemoryStore } from './storage.js'
 import { migrateAgentModels } from './model-selection.mjs'
 import {
   MEMORY_SANITIZE_OPTIONS,
-  buildLocalGraphData,
-  cssVar,
   effectiveReadCount,
   escapeHtml,
   memoryLocation,
   memoryNoteIntent,
   neutralizeMemoryMarkdown,
-  nodeRadius,
   parseDailyCronTime,
   parseFrontmatter,
   readerSections,
@@ -56,7 +53,14 @@ import {
   stripFrontmatter,
   timeToDailyCron,
 } from './domain.js'
-import { MemoryGraphRenderer, preloadGraphLayoutCache } from './graph/render.jsx'
+import {
+  MemoryGraphRenderer,
+  PALETTE,
+  buildLocalGraphData,
+  cssVar,
+  nodeRadius,
+  preloadGraphLayoutCache,
+} from '@mobius/memory-graph'
 import { MemoryList, sortMemoryNodes } from './ui/MemoryList.jsx'
 import { HomeView, NoteList, NoteRow, SearchDrawer } from './ui/HomeView.jsx'
 import { openSearchEntry } from './ui/searchNav.js'
@@ -97,25 +101,17 @@ function Time24Field({ value, onChange }) {
 
 export {
   MEMORY_SANITIZE_OPTIONS,
-  buildLocalGraphData,
   effectiveReadCount,
   memoryLocation,
   memoryNoteIntent,
   neutralizeMemoryMarkdown,
-  nodeRadius,
   parseDailyCronTime,
   renderWikiLinks,
   safeMemoryPath,
-  shouldShowScreenLabel,
   stepBackThroughNodeVisits,
   timeToDailyCron,
 } from './domain.js'
 export { sortMemoryNodes } from './ui/MemoryList.jsx'
-export {
-  computeRendererFitTransform,
-  layoutRendererGraphData,
-  normalizeRendererGraphData,
-} from './graph/render.jsx'
 
 const AGENT_PROVIDER_META = [
   { key: 'claude', label: 'Claude Code' },

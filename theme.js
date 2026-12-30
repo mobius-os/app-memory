@@ -75,6 +75,14 @@ export const CSS = `
   border-radius: var(--m-radius-control, 8px); background: var(--surface);
 }
 .mg-graph-controls { right: 12px; z-index: 2; display: flex; }
+/* The shared graph brings plain buttons, drawn here as the kit's icon buttons. */
+.mg-graph-control {
+  position: relative; display: grid; place-items: center; width: var(--m-control-md, 36px); height: var(--m-control-md, 36px);
+  padding: 0; border: 0; background: transparent; color: var(--muted); cursor: pointer; touch-action: manipulation;
+}
+.mg-graph-control svg { width: 18px; height: 18px; }
+@media (hover: hover) { .mg-graph-control:hover { background: var(--hover-wash, var(--surface-2)); color: var(--text); } }
+@media (pointer: coarse) { .mg-graph-control::after { position: absolute; inset: -4px; content: ""; } }
 .mg-graph-controls > :first-child { border-radius: 7px 0 0 7px; }
 .mg-graph-controls > :last-child { border-radius: 0 7px 7px 0; box-shadow: -1px 0 0 var(--border); }
 .mg-graph-counts {

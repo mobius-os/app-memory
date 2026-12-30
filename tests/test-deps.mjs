@@ -50,8 +50,11 @@ export const frontendNodeModules = findFrontendNodeModules()
 // Möbius compiles mini-apps with Rolldown, so the tests bundle the same way.
 // Keeping the bundler behind one helper stops each test from re-encoding the
 // compiler's command line.
-// The platform compiler resolves @mobius/ui to the kit it ships.
-const kit = { '@mobius/ui': join(frontendNodeModules, '../public/mobius-ui.js') }
+// The platform compiler resolves these names to the kit and the graph it ships.
+const kit = {
+  '@mobius/ui': join(frontendNodeModules, '../public/mobius-ui.js'),
+  '@mobius/memory-graph': join(frontendNodeModules, '../src/memoryGraph/index.js'),
+}
 
 export async function bundleModule({ entry, outfile, alias = {} }) {
   const requireFromFrontend = createRequire(join(frontendNodeModules, 'package.json'))
