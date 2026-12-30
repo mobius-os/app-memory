@@ -200,7 +200,7 @@ test('manifest activates Memory only through a system prompt contribution', () =
   }
   assert.deepEqual(manifest.runtime.imports, [
     'react', 'react-dom', 'marked', 'dompurify',
-    '@openai/apps-sdk-ui/components/Icon',
+    '@openai/apps-sdk-ui/components/Icon', '@mobius/ui',
   ])
   assert.equal('esm_deps' in manifest.runtime, false)
 })
@@ -260,10 +260,9 @@ test('viewer pins graph and notes to the validated ready commit', () => {
 
 test('note and local-graph tabs use roving focus and a labelled tab panel', () => {
   const source = readFileSync(new URL('../index.jsx', import.meta.url), 'utf8')
-  assert.match(source, /tabIndex=\{detailTab === 'text' \? 0 : -1\}/)
-  assert.match(source, /event\.key === 'ArrowRight'/)
-  assert.match(source, /event\.key === 'Home'/)
-  assert.match(source, /id="mg-detail-panel"[\s\S]*?role="tabpanel"/)
+  // The kit's Tabs bring the arrow keys, Home, End and the roving tab stop.
+  assert.match(source, /<Tabs variant="segmented" label="Note or local graph" idPrefix="mg-detail" value=\{detailTab\} onChange=\{selectDetailTab\}>/)
+  assert.match(source, /id=\{`mg-detail-panel-\$\{detailTab\}`\}[\s\S]*?role="tabpanel"[\s\S]*?aria-labelledby=\{`mg-detail-tab-\$\{detailTab\}`\}/)
 })
 
 test('node detail drawer exposes and enforces a modal focus contract', () => {

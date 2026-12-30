@@ -1,3 +1,5 @@
+import { Badge, Button, List, ListRow, Section } from '@mobius/ui'
+
 function activityDate(value) {
   const parsed = Date.parse(value || '')
   if (!Number.isFinite(parsed)) return 'Last activity unavailable'
@@ -11,32 +13,29 @@ export function SupportingChats({ refs = [], onOpenChat }) {
   if (!items.length) return null
 
   return (
-    <section className="mg-supporting" aria-labelledby="mg-supporting-heading">
-      <div className="mg-supporting-heading">
-        <strong id="mg-supporting-heading">Supporting chats</strong>
-        <span>{items.length}</span>
-      </div>
-      <p className="mg-supporting-help">Chats used as evidence for this memory.</p>
-      <ul className="mg-supporting-list">
+    <Section
+      aria-label="Supporting chats"
+      className="mg-supporting"
+      title={<>Supporting chats<Badge>{items.length}</Badge></>}
+      description="Chats used as evidence for this memory."
+    >
+      <List className="mg-rows">
         {items.map((ref = {}, index) => {
           const deleted = ref.kind === 'deleted' || ref.kind === 'legacy_deleted'
           const title = deleted ? 'Deleted chat' : (ref.title || 'Supporting chat')
           const canOpen = !deleted && typeof ref.chat_id === 'string' && ref.chat_id
           return (
-            <li className="mg-supporting-item" key={ref.source_id || ref.chat_id || index}>
-              <div className="mg-supporting-main">
-                <strong>{title}</strong>
-                <span>{activityDate(ref.last_activity)}</span>
-              </div>
-              {canOpen && (
-                <button type="button" onClick={() => onOpenChat?.(ref.chat_id)}>
-                  Open chat
-                </button>
-              )}
-            </li>
+            <ListRow
+              key={ref.source_id || ref.chat_id || index}
+              title={title}
+              subtitle={activityDate(ref.last_activity)}
+              action={canOpen ? (
+                <Button variant="outline" size="sm" onClick={() => onOpenChat?.(ref.chat_id)}>Open chat</Button>
+              ) : null}
+            />
           )
         })}
-      </ul>
-    </section>
+      </List>
+    </Section>
   )
 }
